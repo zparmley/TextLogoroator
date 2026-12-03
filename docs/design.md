@@ -1,0 +1,260 @@
+# TextLogoroator Design
+
+Status: v0.1, implemented in build session `2026-12-03.1`. Decisions referenced as
+`D-NNN` are recorded in [`BuildLog.md`](../BuildLog.md).
+
+## Goal
+
+TextLogoroator renders a text string in a chosen font, then paints over the
+letter shapes with a *paint set* (for example, a dot grid or line hatching),
+using colors from an ImageThemeExtractor theme. The result is saved as a PNG.
+
+The same rendering core serves two front ends:
+
+- **CLI** (`textlogoroator render ...`) for scripted, repeatable output.
+- **GUI** (`textlogoroator gui`) built with PySide6 for interactive tuning
+  with a live preview. The GUI follows the structure and look of
+  ImageThemeExtractor (`ui/main_window.py`, `ui/widgets/`, Fusion style).
+
+The theme colors the **logo only**. The GUI uses a fixed light stylesheet.
+
+## Rendering Pipeline
+
+```
+LogoSpec ──► load font ──► render text mask (L, supersampled)
+                              │
+theme JSON ──► Palette ──► resolve roles ──► background / paint / base colors
+                              │
+                    paint set .paint(mask, colors, params) ──► RGBA paint layer
+                              │
+        composite: background ◄ base fill (optional) ◄ paint layer
+                              │
+              downscale (LANCZOS) ──► PNG
+```
+
+1. **Mask**: Draw the text in white on a black `"L"` image with
+   `ImageDraw.text`. Size the canvas from `font.getbbox(text)` plus padding.
+   Do all drawing at `supersample` × the output size (default `4`), then
+   downscale the final image with `Image.LANCZOS` for anti-aliased edges.
+2. **Paint**: The paint set draws a full-canvas pattern. The renderer clips
+   the pattern to the mask (multiplies the pattern alpha by the mask), unless
+   the paint set's own placement already respects the mask (see `dots`
+   `placement=center`).
+3. **Composite**: Composite the layers bottom to top:
+   - the background (opaque, or transparent with `--transparent`);
+   - an optional base fill of the letter shapes (`--base-role`);
+   - the paint layer.
+
+The core entry point is a pure function:
+
+```python
+def render_logo(spec: LogoSpec) -> PIL.Image.Image: ...
+```
+
+`LogoSpec` is a frozen dataclass that holds all inputs: text, font, size,
+padding, palette, role mapping, paint set name, paint parameters, supersample
+and transparency. The CLI and the GUI both build a `LogoSpec` and call
+`render_logo`, so they cannot produce different output for the same settings.
+
+## Themes (ImageThemeExtractor JSON)
+
+Source: https://github.com/zparmley/ImageThemeExtractor,
+`src/imagethemeextractor/core/exporters.py` (`export_palette`).
+
+### Accepted format
+
+TextLogoroator accepts the two JSON export formats, `JSON (RGB)` and
+`JSON (Hex)`. Both formats share one shape: a top-level object maps the theme
+name to an object that maps a color key to a color.
+
+```json
+{
+  "sunset": {
+    "background": [18, 22, 40],
+    "text": [244, 236, 220],
+    "accent": [255, 120, 64],
+    "surface": [30, 36, 60]
+  }
+}
+```
+
+```json
+{ "sunset": { "background": "#121628", "text": "#F4ECDC", "accent": "#FF7840" } }
+```
+
+The loader applies these rules:
+
+- **Colors**: Accept a list of three integers from 0 to 255, or a `#RRGGBB`
+  string. Hex strings are case-insensitive. ImageThemeExtractor writes
+  uppercase.
+- **Keys**: Role keys are the snake_case form of the ImageThemeExtractor roles,
+  in its `ROLE_ORDER`: `background`, `text`, `accent`, `surface`, `accent_2`,
+  `muted`, `border`, `highlight`, `accent_3`, `surface_2`, `divider`,
+  `shadow`, `accent_4`, `surface_3`, `muted_2`, `border_2`. Palettes exported
+  without roles use `color_1` … `color_N`. Keep unknown keys. A user can
+  select any key by name.
+- **Size**: A palette has 2 to 16 colors.
+- **Theme selection**: If the file contains one theme, use that theme. If the
+  file contains more than one theme, `--theme-name` is required. A file can
+  hold more than one theme if it was combined by hand.
+- **Order**: Keep the key order from the file. Python 3.7+ `json` keeps the
+  order. ImageThemeExtractor writes keys in role order.
+- **Not supported in v0.1**: the `.py` export (loading it would need code
+  execution) and the `.css` export.
+
+### Role mapping for monotone paints
+
+| Logo element | Default key | Fallback when the key is missing |
+|---|---|---|
+| Background | `background` | first key in the palette |
+| Paint | `accent` | `text`, then the second key in the palette |
+| Base fill (off by default) | none | none |
+
+You can override each element with `--background-role`, `--paint-role` and
+`--base-role`. Each option takes any key in the palette, for example `surface`
+or `color_3`. Multi-tone paint sets will receive the whole `Palette` later, so
+the paint interface does not change.
+
+## Paint Sets
+
+A paint set is a module in `textlogoroator.paints` that is registered by name:
+
+```python
+class PaintSet(Protocol):
+    name: str
+    Params: type  # frozen dataclass; field defaults are the CLI/GUI defaults
+    def paint(self, size: tuple[int, int], mask: Image.Image,
+              colors: PaintColors, params: Any) -> Image.Image: ...  # RGBA
+```
+
+The renderer scales lengths in `Params` to output pixels × `supersample`. The
+CLI flags and the GUI widgets for each paint set are generated from its
+`Params` fields: name, type, default and an optional `metadata` range. Adding
+a paint set therefore needs no changes in the CLI or the GUI.
+
+### v0.1 paint sets (monotone)
+
+**`dots`**: A grid of filled circles.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `spacing` | 12 px | Distance between dot centers |
+| `radius` | 4 px | Dot radius |
+| `angle` | 0° | Grid rotation, counter-clockwise |
+| `stagger` | `false` | Offset alternate rows by half a spacing (hex-like grid) |
+| `placement` | `center` | `center`: draw whole dots whose center is inside the letter. `clip`: clip dots at the letter edges. |
+
+**`lines`**: Parallel stripes.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `spacing` | 10 px | Distance between line centers |
+| `width` | 3 px | Line thickness |
+| `angle` | 45° | Line angle, counter-clockwise (0° = horizontal) |
+
+The renderer clips lines to the letter shapes.
+
+Planned later: multi-tone variants and combined sets (for example, dots with
+lines behind).
+
+## CLI
+
+```
+textlogoroator render TEXT --theme FILE -o OUT.png [options]
+textlogoroator gui [--theme FILE]
+textlogoroator fonts        # list bundled fonts
+textlogoroator paints       # list paint sets and their params
+```
+
+`render` options:
+
+- `--font NAME|PATH`: A bundled font stem (for example, `Orbitron-Black`), a
+  path to a `.ttf` or `.otf` file, or a font file name that Pillow can find in
+  the system font folders. Default: `Orbitron-Black`.
+- `--size PX`: Font size in output pixels. Default: `200`.
+- `--padding PX`: Space around the text. Default: `40`.
+- `--theme FILE`, `--theme-name NAME`: See [Themes](#themes-imagethemeextractor-json).
+- `--background-role`, `--paint-role`, `--base-role KEY`: Role overrides.
+- `--transparent`: Use a transparent background.
+- `--paint NAME`: A paint set. Default: `dots`.
+- Paint parameters as `--<paint>-<param>`, for example `--dots-spacing 16` or
+  `--lines-angle 30`.
+- `--supersample N`: Default: `4`.
+- `-o/--output PATH`: The output PNG file. Required. The folder must exist.
+
+Paint options for a paint set other than `--paint` are rejected (exit code 2).
+Theme, font, paint-parameter and render errors print `textlogoroator: error: ...`
+and exit with code 1.
+
+## GUI (PySide6)
+
+`textlogoroator gui` opens `ui.main_window.MainWindow`. The window opens the
+`--theme` file, or the bundled sample theme
+(`assets/themes/sample.json`) if no file is given or the file cannot be read.
+
+- **Left column** (scrolls): groups that mirror the CLI.
+  - **Text**: multi-line text.
+  - **Font**: bundled fonts plus **Browse…** for a font file; size; padding.
+  - **Theme**: **Open…**; a theme-name combo (enabled when the file has more
+    than one theme); color chips; role combos for **Background**, **Paint** and
+    **Letter fill** (base, `None` by default) with color icons; **Transparent
+    background**.
+  - **Paint**: a paint-set combo, **Reset**, and a parameter form
+    (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
+- **Preview** (`ui.widgets.preview.PreviewWidget`): the logo, scaled down to
+  fit and never scaled up, over a checkerboard. A render error shows as a
+  message in the preview, and export is disabled until the error is fixed.
+- **Rendering**: Each control change restarts a 150 ms single-shot `QTimer`.
+  The preview renders at `supersample=2` on the GUI thread.
+- **Export PNG…** renders at the default `supersample` (4) and saves the PNG.
+  The default name is the slugified text.
+- **Copy CLI Command** copies a POSIX-shell `textlogoroator render` command
+  built by `cli.render_argv`. The command omits default values. The command
+  writes to the last export path, or to `<slug>.png`. The CLI command makes
+  the same PNG as **Export PNG…** (tested).
+- **Theme switch**: When the theme changes, each role combo keeps its key if
+  the new palette has that key. Otherwise the combo uses the default.
+- **Settings**: The last-used theme, font and export folders are kept in
+  `$XDG_DATA_HOME/textlogoroator/settings.json`
+  (`~/.local/share/textlogoroator/settings.json` by default).
+- The GUI does not contain rendering logic. The GUI only builds a `LogoSpec`
+  and calls `render_logo`.
+
+## Package Layout
+
+```
+src/textlogoroator/
+  __init__.py        main() → cli.main
+  cli.py             argparse subcommands
+  spec.py            LogoSpec, PaintColors
+  render.py          render_logo, text mask, compositing
+  fonts.py           bundled-font discovery and font resolution
+  themes.py          Palette, load_theme, role resolution
+  paints/__init__.py PaintSet protocol and registry
+  paints/dots.py
+  paints/lines.py
+  ui/__init__.py     GUI main(), app stylesheet
+  ui/main_window.py  MainWindow
+  ui/settings.py     XDG data folder, RecentDirs
+  ui/widgets/        ParamForm, PreviewWidget
+  assets/fonts/      bundled fonts (moved from repo-root assets/ so uv_build
+                     packages them inside the wheel)
+  assets/themes/     sample.json (GUI startup theme)
+tests/
+```
+
+## Testing
+
+Run the tests with `uv run pytest`. Cover these areas:
+
+- Theme parsing: RGB and Hex formats, more than one theme, invalid colors, and
+  role fallbacks.
+- Mask rendering for bundled fonts.
+- Each paint set: paint pixels appear only inside the mask (with a small
+  tolerance at anti-aliased edges).
+- A CLI end-to-end test that writes a PNG to `tmp_path`.
+- The GUI: headless tests (`QT_QPA_PLATFORM=offscreen`, as in
+  ImageThemeExtractor). The tests check that the controls build the expected
+  `LogoSpec`, the debounce, error display, export, theme switching, and that
+  **Copy CLI Command** reproduces **Export PNG…** byte for byte. An autouse
+  fixture points `HOME` and `XDG_DATA_HOME` at a temporary folder.

@@ -1,0 +1,170 @@
+"""Headless PySide6 GUI tests (QT_QPA_PLATFORM=offscreen)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PIL import Image
+from PySide6.QtCore import QStandardPaths
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from textlogoroator.themes import bundled_sample_theme
+from textlogoroator.ui.main_window import MainWindow, slugify
+
+from .conftest import BG
+
+
+@pytest.fixture(scope="module")
+def qapp() -> QApplication:
+    QStandardPaths.setTestModeEnabled(True)
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp, tmp_path, theme_file) -> MainWindow:
+    w = MainWindow(theme_path=theme_file, settings_path=tmp_path / "settings.json")
+    yield w
+    w.close()
+    w.deleteLater()
+
+
+@pytest.fixture(autouse=True)
+def no_modal_dialogs(monkeypatch):
+    """Record QMessageBox warnings instead of blocking on them."""
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda _p, title, text, *a, **k: shown.append(f"{title}: {text}")))
+    return shown
+
+
+def test_starts_with_rendered_preview(window):
+    assert window.preview.has_image()
+    assert window.export_button.isEnabled()
+    assert window.theme_label.text() == "sunset.json"
+    assert not window.theme_name_combo.isEnabled()  # one theme in the file
+    assert window.background_combo.currentData() == "background"
+    assert window.paint_role_combo.currentData() == "accent"
+    assert window.base_combo.currentData() is None
+    assert len(window.swatches.chips) == 4
+
+
+def test_default_theme_is_bundled_sample(qapp, tmp_path):
+    w = MainWindow(settings_path=tmp_path / "s.json")
+    assert w.theme_label.text() == bundled_sample_theme().name
+    assert w.preview.has_image()
+
+
+def test_bad_theme_falls_back_to_sample(qapp, tmp_path, no_modal_dialogs):
+    bad = tmp_path / "bad.json"
+    bad.write_text("{nope")
+    w = MainWindow(theme_path=bad, settings_path=tmp_path / "s.json")
+    assert w.theme_label.text() == bundled_sample_theme().name
+    assert no_modal_dialogs and "not valid JSON" in no_modal_dialogs[0]
+
+
+def test_controls_build_spec(window):
+    window.text_edit.setPlainText("Hello")
+    window.size_spin.setValue(90)
+    window.paint_set_combo.setCurrentText("lines")
+    window.current_param_form().editors["angle"].setValue(30.0)
+    window.base_combo.setCurrentIndex(window.base_combo.findData("surface"))
+    window.transparent_check.setChecked(True)
+    spec = window.current_spec()
+    assert (spec.text, spec.size, spec.paint, spec.base_role, spec.transparent) == ("Hello", 90, "lines", "surface", True)
+    assert spec.paint_params.angle == 30.0
+    assert not window.background_combo.isEnabled()
+
+
+def test_edits_are_debounced(window):
+    window.text_edit.setPlainText("Changed")
+    assert window._render_timer.isActive()
+    assert window.refresh_preview()
+    assert not window._render_timer.isActive()
+
+
+def test_render_error_shows_message(window):
+    window.text_edit.setPlainText("   ")
+    assert not window.refresh_preview()
+    assert "empty" in window.preview.message()
+    assert not window.export_button.isEnabled()
+    window.text_edit.setPlainText("Back")
+    assert window.refresh_preview() and window.export_button.isEnabled()
+
+
+def test_export_png(window, tmp_path):
+    window.text_edit.setPlainText("Hi")
+    window.base_combo.setCurrentIndex(window.base_combo.findData("surface"))
+    out = window.export_png(tmp_path / "logo")  # suffix added
+    assert out == tmp_path / "logo.png"
+    with Image.open(out) as image:
+        assert image.getpixel((0, 0)) == BG
+    assert window.recent_dirs.get("export_dir") == tmp_path
+
+
+def test_multi_theme_file_and_role_carry_over(window, tmp_path):
+    path = tmp_path / "two.json"
+    path.write_text(json.dumps({
+        "a": {"background": "#000000", "text": "#FFFFFF", "surface": "#222222"},
+        "b": {"color_1": "#101010", "color_2": "#F0F0F0"},
+    }))
+    window.base_combo.setCurrentIndex(window.base_combo.findData("surface"))
+    assert window.load_theme_file(path)
+    assert window.theme_name_combo.isEnabled()
+    # "surface" exists in theme "a": the selection is kept. No accent: paint falls back to text.
+    assert window.base_combo.currentData() == "surface"
+    assert window.paint_role_combo.currentData() == "text"
+    window.theme_name_combo.setCurrentText("b")
+    assert window.current_palette().name == "b"
+    assert (window.background_combo.currentData(), window.paint_role_combo.currentData()) == ("color_1", "color_2")
+    assert window.base_combo.currentData() is None
+    assert "--theme-name b" in window.cli_command()
+
+
+def test_cli_command_reproduces_gui_render(window, tmp_path):
+    window.text_edit.setPlainText("Same")
+    window.font_combo.setCurrentIndex(window.font_combo.findData("Audiowide-Regular"))
+    window.paint_set_combo.setCurrentText("lines")
+    window.current_param_form().editors["spacing"].setValue(7.5)
+    gui_out = window.export_png(tmp_path / "gui.png")
+
+    argv = shlex.split(window.cli_command())
+    assert argv[:2] == ["textlogoroator", "render"]
+    cli_out = tmp_path / "cli.png"
+    argv[argv.index("-o") + 1] = str(cli_out)
+    from textlogoroator.cli import main
+    assert main(argv[1:]) == 0
+    with Image.open(gui_out) as a, Image.open(cli_out) as b:
+        assert a.tobytes() == b.tobytes()
+
+
+def test_copy_cli_command(window):
+    window.copy_cli_command()
+    text = QGuiApplication.clipboard().text()
+    assert text.startswith("textlogoroator render --theme ")
+
+
+def test_add_font_file_and_reset_params(window):
+    from textlogoroator.fonts import bundled_fonts
+
+    path = bundled_fonts()["Orbitron-Regular"]
+    count = window.font_combo.count()
+    window.add_font_file(path)
+    window.add_font_file(path)  # added once
+    assert window.font_combo.count() == count + 1
+    assert window.current_spec().font == str(path)
+
+    form = window.current_param_form()
+    form.editors["radius"].setValue(9.0)
+    form.reset()
+    assert form.params() == form.paint_set.Params()
+
+
+def test_slugify():
+    assert slugify("Neon Night!") == "neon_night"
+    assert slugify("  ") == "logo"

@@ -1,0 +1,10 @@
+{
+  "textlogoroator_sample": {
+    "background": "#14182B",
+    "text": "#F2EADB",
+    "accent": "#FF7A45",
+    "surface": "#232A45",
+    "accent_2": "#3FC1B0",
+    "muted": "#8A90A6"
+  }
+}
