@@ -9,6 +9,7 @@ from PIL import Image, ImageChops, ImageDraw
 from textlogoroator.fonts import load_font
 from textlogoroator.paints import get_paint_set, scale_params, validate_params
 from textlogoroator.spec import LogoSpec
+from textlogoroator.themes import resolve_colors
 
 
 class RenderError(ValueError):
@@ -46,27 +47,34 @@ def text_mask(spec: LogoSpec, supersample: int | None = None) -> tuple[Image.Ima
 
 def render_logo(spec: LogoSpec) -> Image.Image:
     """Render a logo. Returns ``RGBA`` if ``spec.transparent`` else ``RGB``."""
-    paint_set = get_paint_set(spec.paint)
-    params = spec.paint_params if spec.paint_params is not None else paint_set.Params()
-    validate_params(paint_set, params)
-    colors = spec.colors()
+    resolved_layers = []
+    for layer in spec.effective_layers():
+        paint_set = get_paint_set(layer.paint)
+        params = layer.params if layer.params is not None else paint_set.Params()
+        validate_params(paint_set, params)
+        layer_colors = resolve_colors(spec.palette, spec.background_role, layer.role, spec.base_role)
+        if layer.visible:
+            resolved_layers.append((paint_set, params, layer_colors))
+
+    base_colors = resolve_colors(spec.palette, spec.background_role, None, spec.base_role)
 
     ss = spec.supersample
     mask, out_size = text_mask(spec, ss)
     canvas = mask.size
 
     bg_alpha = 0 if spec.transparent else 255
-    image = Image.new("RGBA", canvas, (*colors.background, bg_alpha))
+    image = Image.new("RGBA", canvas, (*base_colors.background, bg_alpha))
 
-    if colors.base is not None:
-        base = Image.new("RGBA", canvas, (*colors.base, 255))
+    if base_colors.base is not None:
+        base = Image.new("RGBA", canvas, (*base_colors.base, 255))
         base.putalpha(mask)
         image.alpha_composite(base)
 
-    layer = paint_set.paint(canvas, mask, colors, scale_params(paint_set, params, ss))
-    if paint_set.needs_clip(params):
-        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), mask))
-    image.alpha_composite(layer)
+    for paint_set, params, layer_colors in resolved_layers:
+        painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss))
+        if paint_set.needs_clip(params):
+            painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
+        image.alpha_composite(painted)
 
     if ss != 1:
         image = image.resize(out_size, Image.Resampling.LANCZOS)

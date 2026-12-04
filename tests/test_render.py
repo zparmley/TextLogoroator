@@ -5,9 +5,9 @@ from PIL import Image, ImageChops, ImageFilter
 
 from textlogoroator.paints import PaintError, get_paint_set
 from textlogoroator.render import RenderError, render_logo, text_mask
-from textlogoroator.spec import LogoSpec
+from textlogoroator.spec import LogoSpec, PaintLayer
 
-from .conftest import ACCENT, BG, SURFACE
+from .conftest import ACCENT, BG, SURFACE, TEXT
 
 SMALL = dict(text="Ab", size=80, padding=10, supersample=2)
 
@@ -104,3 +104,32 @@ def test_multiline_text(palette):
     one = render_logo(LogoSpec(palette=palette, **{**SMALL, "text": "Ab"}))
     two = render_logo(LogoSpec(palette=palette, **{**SMALL, "text": "Ab\nAb"}))
     assert two.height > one.height * 1.5
+
+
+def test_multiple_layers_composite_in_order(palette):
+    lines = PaintLayer(paint="lines", params=get_paint_set("lines").Params(spacing=8.0, width=3.0), role="text")
+    dots = PaintLayer(paint="dots", params=get_paint_set("dots").Params(spacing=12.0, radius=4.0), role="accent")
+    combined = render_logo(LogoSpec(palette=palette, layers=(lines, dots), **SMALL))
+    assert _has_color(combined, TEXT)
+    assert _has_color(combined, ACCENT)
+
+    swapped = render_logo(LogoSpec(palette=palette, layers=(dots, lines), **SMALL))
+    assert combined.tobytes() != swapped.tobytes()
+
+
+def test_hidden_and_empty_layers(palette):
+    dots = PaintLayer(paint="dots", role="accent")
+    hidden_lines = PaintLayer(paint="lines", role="text", visible=False)
+    a = render_logo(LogoSpec(palette=palette, layers=(dots,), **SMALL))
+    b = render_logo(LogoSpec(palette=palette, layers=(dots, hidden_lines), **SMALL))
+    assert a.tobytes() == b.tobytes()
+
+    empty = render_logo(LogoSpec(palette=palette, layers=(), base_role="surface", **SMALL))
+    assert _has_color(empty, SURFACE)
+    assert not _has_color(empty, ACCENT)
+
+
+def test_invalid_layer_raises(palette):
+    bad = PaintLayer(paint="nope")
+    with pytest.raises(PaintError, match="Unknown paint set"):
+        render_logo(LogoSpec(palette=palette, text="A", layers=(bad,)))

@@ -14,6 +14,8 @@ uv sync
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
     --paint lines --lines-angle 30 --font Audiowide-Regular --base-role surface
+uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
+    --layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true
 uv run textlogoroator gui       # open the GUI (live preview, export, copy CLI command)
 uv run textlogoroator fonts     # bundled fonts
 uv run textlogoroator paints    # paint sets and their options

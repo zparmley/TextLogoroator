@@ -78,11 +78,36 @@ QCheckBox::indicator:checked {
     background-color: #2E6CDC;
     border-color: #275EC2;
 }
-QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit {
+QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit, QListWidget {
     background-color: #FFFFFF;
     border: 1px solid #C6CDD8;
     border-radius: 4px;
     padding: 3px 6px;
+}
+QListWidget {
+    padding: 2px;
+}
+QListWidget::item {
+    padding: 3px 4px;
+    border-radius: 3px;
+}
+QListWidget::item:selected {
+    background-color: #DCE8FB;
+    color: #1F242D;
+}
+QListWidget::indicator {
+    width: 13px;
+    height: 13px;
+    border: 1px solid #9FA9B8;
+    border-radius: 3px;
+    background-color: #FFFFFF;
+}
+QListWidget::indicator:checked {
+    background-color: #2E6CDC;
+    border-color: #275EC2;
+}
+QPushButton#layerActionButton {
+    padding: 3px 8px;
 }
 """
 

@@ -11,30 +11,30 @@ interpret this file.
 ### Baseline
 
 CLI (`textlogoroator render|fonts|paints`) and PySide6 GUI
-(`textlogoroator gui`) are implemented with the `dots` and `lines` monotone
-paint sets. Repo is green: `uv run pytest` passes (60 passed, 0 failed).
+(`textlogoroator gui`) support single- and multi-layer logos (`PaintLayer`,
+`--layer`, and the GUI **Layers** stack) with the `dots` and `lines` paint sets.
+Repo is green: `uv run pytest` passes (74 passed, 0 failed).
 
 ### Living Docs
 
 - [README.md](README.md) — Project overview, usage, and test command.
-- [docs/design.md](docs/design.md) — v0.1 design: rendering pipeline, theme
-  JSON format, role mapping, paint sets, CLI, GUI, package layout, testing.
+- [docs/design.md](docs/design.md) — Design: rendering pipeline, multi-layer
+  compositing, theme JSON format, role mapping, paint sets, CLI, GUI, package
+  layout, testing.
 
 ### Active Open Questions
 
-- **Q-004**: Which theme roles should multi-tone paint sets use, and should the
-  user map each tone to a role in the CLI and the GUI?
 - **Q-005**: Should **Copy CLI Command** also produce a PowerShell command for
   Windows (as ImageThemeExtractor does), or is POSIX-shell only enough?
 
 ### Next Steps
 
-- Click through the GUI manually on macOS: file dialogs (**Open…**, font
+- Click through the GUI manually on macOS: **Layers** stack (add, reorder,
+  duplicate, toggle visibility, remove), file dialogs (**Open…**, font
   **Browse…**, **Export PNG…**), clipboard, and resizing.
-- Design and implement multi-tone paint sets and combined sets (for example,
-  dots with lines behind); resolve Q-004 first.
-- Measure preview speed at large font sizes; move preview rendering to a
-  worker thread only if the GUI lags.
+- Decide whether layers need per-layer opacity or additional paint sets.
+- Measure preview speed with multiple layers at large font sizes; move preview
+  rendering to a worker thread only if the GUI lags.
 
 ## 2026-12-03.0 Initial session
 
@@ -265,3 +265,86 @@ from Dear PyGui to PySide6 during the session.
 - `src/textlogoroator/__init__.py`, `__main__.py` — Entry points.
 - `tests/` — Theme, font, render, CLI (including `render_argv` round trip), and
   headless GUI tests.
+
+## 2026-12-03.2 Multi-layer rendering, CLI `--layer`, and GUI Layers stack
+
+Author: zparmley, antigravity/gemini-4-neon
+Areas: cli, gui, rendering, themes, docs
+
+### Summary
+
+Added multi-layer logo support across the rendering core, CLI, and PySide6 GUI
+so users can stack multiple paint sets with independent theme color roles and
+parameters (for example, `lines` behind `dots`). Updated `docs/design.md` and
+`README.md`, and expanded the test suite to cover multi-layer rendering, CLI
+round-tripping, and GUI layer management.
+
+### Outcomes
+
+- Added `PaintLayer` and `LogoSpec.layers` / `effective_layers()`, and updated
+  `render_logo` to composite all visible layers bottom-to-top over the
+  background and optional letter fill.
+- Added `themes.next_layer_role()` to assign distinct non-background theme roles
+  to newly added layers.
+- Added repeatable `--layer PAINT[:key=value,...]` CLI parsing and updated
+  `cli.render_argv` to emit single-layer flags for one visible layer and
+  `--layer` flags for multiple layers.
+- Replaced the GUI `Paint` group with a **Layers** group: top-to-bottom layer
+  list with visibility checkboxes and color swatches, **Add / Dup / Remove /
+  Up / Down** buttons, and a per-layer editor (paint set, color role, **Reset**,
+  and `ParamForm`).
+- Updated `docs/design.md` and `README.md` to document multi-layer compositing,
+  `--layer`, and the **Layers** GUI.
+- Verification: `uv run pytest` passes (74 passed, 0 failed); multi-layer GUI
+  **Copy CLI Command** output reproduces **Export PNG…** byte for byte. Repo is
+  green.
+
+### Decisions
+
+- **D-020**: Model multiple paint passes as ordered `PaintLayer(paint, params,
+  role, visible)` entries on `LogoSpec.layers`, composited bottom-to-top —
+  Keeps single-layer `LogoSpec` fields backward-compatible and enables combined
+  styles (such as dots with lines behind) without dedicated combined paint-set
+  classes. (Resolves Q-004)
+- **D-021**: Pick default colors for newly added layers with
+  `themes.next_layer_role`, cycling through unused non-background roles
+  (`accent`, `accent_2`, `accent_3`, `accent_4`, `text`, ...) — Makes stacked
+  layers visually distinct immediately in the GUI while matching
+  `default_role_keys` for the first layer.
+- **D-022**: Add repeatable `--layer PAINT[:key=value,...]` for multi-layer CLI
+  renders while keeping single-layer flags (`--paint`, `--paint-role`,
+  `--<paint>-*`) for one-layer logos, and reject mixing `--layer` with
+  single-layer paint flags (exit code 2) — Keeps single-layer commands concise
+  and backward-compatible while preserving byte-for-byte CLI round-tripping for
+  multi-layer logos.
+- **D-023**: Replace the GUI `Paint` group with a **Layers** group (top-to-bottom
+  list, per-layer color role moved out of `Theme`) and disable **Copy CLI
+  Command** when all layers are hidden — Matches standard graphics-tool layer
+  stacks and avoids emitting a CLI command that cannot reproduce zero visible
+  layers.
+
+### Next Steps
+
+- Click through the GUI manually on macOS: **Layers** stack (add, reorder,
+  duplicate, toggle visibility, remove), file dialogs (**Open…**, font
+  **Browse…**, **Export PNG…**), clipboard, and resizing.
+- Decide whether layers need per-layer opacity or additional paint sets.
+- Measure preview speed with multiple layers at large font sizes; move preview
+  rendering to a worker thread only if the GUI lags.
+
+### Changelog
+
+- `src/textlogoroator/spec.py` — Added `PaintLayer`, `LogoSpec.layers`, and
+  `LogoSpec.effective_layers()`.
+- `src/textlogoroator/themes.py` — Added `next_layer_role()`.
+- `src/textlogoroator/render.py` — Updated `render_logo` to validate and
+  composite all visible layers bottom-to-top.
+- `src/textlogoroator/cli.py` — Added `--layer`, `parse_layer_spec()`,
+  `format_layer_spec()`, and multi-layer support in `render_argv()`.
+- `src/textlogoroator/ui/main_window.py`, `src/textlogoroator/ui/__init__.py` —
+  Built the **Layers** group, per-layer state/editor, and `QListWidget` styling.
+- `tests/test_themes.py`, `tests/test_render.py`, `tests/test_cli.py`,
+  `tests/test_ui.py` — Added 14 tests for `next_layer_role`, multi-layer
+  compositing, `--layer` parsing/round-trip, and GUI layer operations.
+- `docs/design.md`, `README.md` — Documented multi-layer compositing, `--layer`,
+  and the GUI **Layers** stack.

@@ -168,3 +168,66 @@ def test_add_font_file_and_reset_params(window):
 def test_slugify():
     assert slugify("Neon Night!") == "neon_night"
     assert slugify("  ") == "logo"
+
+
+def test_add_edit_reorder_duplicate_remove_layers(window):
+    assert window.layer_list.count() == 1
+    assert not window.remove_layer_button.isEnabled()
+
+    # Add a second layer on top: defaults to an unused paint set ("lines") and distinct role ("text").
+    window.add_layer()
+    assert window.layer_list.count() == 2
+    assert window.remove_layer_button.isEnabled()
+    spec = window.current_spec()
+    assert len(spec.layers) == 2
+    assert (spec.layers[0].paint, spec.layers[0].role) == ("dots", "accent")
+    assert (spec.layers[1].paint, spec.layers[1].role) == ("lines", "text")
+    # Top layer is row 0 in the list.
+    assert window.layer_list.currentRow() == 0
+    assert window.paint_set_combo.currentText() == "lines"
+    assert window.paint_role_combo.currentData() == "text"
+
+    # Edit top layer params, switch to bottom layer, verify independent params.
+    window.current_param_form().editors["angle"].setValue(15.0)
+    window.layer_list.setCurrentRow(1)
+    assert window.paint_set_combo.currentText() == "dots"
+    window.current_param_form().editors["radius"].setValue(6.0)
+
+    # Move bottom layer up (now on top).
+    assert window.move_layer_up()
+    spec = window.current_spec()
+    assert spec.layers[0].paint == "lines" and spec.layers[0].params.angle == 15.0
+    assert spec.layers[1].paint == "dots" and spec.layers[1].params.radius == 6.0
+
+    # Duplicate top layer, then remove it.
+    window.duplicate_layer()
+    assert len(window.current_spec().layers) == 3
+    assert window.remove_layer()
+    assert len(window.current_spec().layers) == 2
+
+
+def test_layer_visibility_and_multi_layer_cli_round_trip(window, tmp_path):
+    from PySide6.QtCore import Qt
+
+    window.text_edit.setPlainText("Hi")
+    window.add_layer()  # lines on top of dots
+    window.current_param_form().editors["angle"].setValue(-30.0)
+    gui_out = window.export_png(tmp_path / "gui_multi.png")
+
+    cmd = window.cli_command()
+    assert cmd is not None and "--layer" in cmd
+    argv = shlex.split(cmd)
+    cli_out = tmp_path / "cli_multi.png"
+    argv[argv.index("-o") + 1] = str(cli_out)
+    from textlogoroator.cli import main
+
+    assert main(argv[1:]) == 0
+    with Image.open(gui_out) as a, Image.open(cli_out) as b:
+        assert a.tobytes() == b.tobytes()
+
+    # Hide both layers: preview still renders, CLI command becomes unavailable.
+    for row in range(window.layer_list.count()):
+        window.layer_list.item(row).setCheckState(Qt.CheckState.Unchecked)
+    assert window.refresh_preview()
+    assert window.cli_command() is None
+    assert not window.copy_command_button.isEnabled()

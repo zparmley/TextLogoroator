@@ -23,11 +23,12 @@ The theme colors the **logo only**. The GUI uses a fixed light stylesheet.
 ```
 LogoSpec ──► load font ──► render text mask (L, supersampled)
                               │
-theme JSON ──► Palette ──► resolve roles ──► background / paint / base colors
+theme JSON ──► Palette ──► resolve roles ──► background / base / per-layer paint colors
                               │
-                    paint set .paint(mask, colors, params) ──► RGBA paint layer
+             for each visible PaintLayer (bottom to top):
+               paint set .paint(mask, colors, params) ──► RGBA paint layer
                               │
-        composite: background ◄ base fill (optional) ◄ paint layer
+        composite: background ◄ base fill (optional) ◄ layer 0 ◄ layer 1 ◄ ...
                               │
               downscale (LANCZOS) ──► PNG
 ```
@@ -36,14 +37,15 @@ theme JSON ──► Palette ──► resolve roles ──► background / pain
    `ImageDraw.text`. Size the canvas from `font.getbbox(text)` plus padding.
    Do all drawing at `supersample` × the output size (default `4`), then
    downscale the final image with `Image.LANCZOS` for anti-aliased edges.
-2. **Paint**: The paint set draws a full-canvas pattern. The renderer clips
-   the pattern to the mask (multiplies the pattern alpha by the mask), unless
-   the paint set's own placement already respects the mask (see `dots`
-   `placement=center`).
-3. **Composite**: Composite the layers bottom to top:
+2. **Paint layers**: Each `PaintLayer` specifies a paint set, its `Params`, a
+   theme color role, and a `visible` flag. For each visible layer, the paint
+   set draws a full-canvas pattern and the renderer clips it to the mask
+   (multiplies the pattern alpha by the mask), unless the paint set's own
+   placement already respects the mask (see `dots` `placement=center`).
+3. **Composite**: Composite bottom to top:
    - the background (opaque, or transparent with `--transparent`);
    - an optional base fill of the letter shapes (`--base-role`);
-   - the paint layer.
+   - each visible paint layer in order.
 
 The core entry point is a pure function:
 
@@ -52,9 +54,10 @@ def render_logo(spec: LogoSpec) -> PIL.Image.Image: ...
 ```
 
 `LogoSpec` is a frozen dataclass that holds all inputs: text, font, size,
-padding, palette, role mapping, paint set name, paint parameters, supersample
-and transparency. The CLI and the GUI both build a `LogoSpec` and call
-`render_logo`, so they cannot produce different output for the same settings.
+padding, palette, role mapping, single-layer paint fields or an ordered
+`layers: tuple[PaintLayer, ...]`, supersample, and transparency. The CLI and
+the GUI both build a `LogoSpec` and call `render_logo`, so they cannot produce
+different output for the same settings.
 
 ## Themes (ImageThemeExtractor JSON)
 
@@ -176,9 +179,13 @@ textlogoroator paints       # list paint sets and their params
 - `--theme FILE`, `--theme-name NAME`: See [Themes](#themes-imagethemeextractor-json).
 - `--background-role`, `--paint-role`, `--base-role KEY`: Role overrides.
 - `--transparent`: Use a transparent background.
-- `--paint NAME`: A paint set. Default: `dots`.
+- `--paint NAME`: A paint set for single-layer renders. Default: `dots`.
 - Paint parameters as `--<paint>-<param>`, for example `--dots-spacing 16` or
   `--lines-angle 30`.
+- `--layer SPEC`: Repeatable paint layer (`PAINT[:key=value,...]`, for example
+  `--layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true`),
+  composited bottom to top. Cannot be combined with `--paint`, `--paint-role`,
+  or `--<paint>-*`.
 - `--supersample N`: Default: `4`.
 - `-o/--output PATH`: The output PNG file. Required. The folder must exist.
 
@@ -196,11 +203,16 @@ and exit with code 1.
   - **Text**: multi-line text.
   - **Font**: bundled fonts plus **Browse…** for a font file; size; padding.
   - **Theme**: **Open…**; a theme-name combo (enabled when the file has more
-    than one theme); color chips; role combos for **Background**, **Paint** and
+    than one theme); color chips; role combos for **Background** and
     **Letter fill** (base, `None` by default) with color icons; **Transparent
     background**.
-  - **Paint**: a paint-set combo, **Reset**, and a parameter form
+  - **Layers**: a top-to-bottom list of paint layers (each with a visibility
+    checkbox, color swatch, and paint/role label), **Add / Dup / Remove / Up /
+    Down** buttons, and the selected-layer editor: paint-set combo, **Reset**,
+    per-layer **Color** role combo, and the parameter form
     (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
+    Adding a layer picks an unused paint set and the next distinct theme role
+    (`themes.next_layer_role`).
 - **Preview** (`ui.widgets.preview.PreviewWidget`): the logo, scaled down to
   fit and never scaled up, over a checkerboard. A render error shows as a
   message in the preview, and export is disabled until the error is fixed.

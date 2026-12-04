@@ -110,3 +110,81 @@ def test_render_argv_round_trip(theme_file):
     # A bool turned off against a True default would use --no-<flag>; check the False→default path too.
     off = render_argv(LogoSpec(text="x", palette=spec.palette, paint_params=get_paint_set("dots").Params()), theme_file, "o.png")
     assert not any(a.startswith("--dots") for a in off)
+
+
+def test_render_multiple_layers_cli(theme_file, tmp_path):
+    out = tmp_path / "layers.png"
+    argv = [
+        "render",
+        "Hi",
+        "--theme",
+        str(theme_file),
+        "-o",
+        str(out),
+        "--size",
+        "60",
+        "--supersample",
+        "2",
+        "--layer",
+        "lines:role=text,angle=30,spacing=8",
+        "--layer",
+        "dots:role=accent,stagger=true,placement=clip",
+    ]
+    assert main(argv) == 0
+    with Image.open(out) as image:
+        assert image.format == "PNG"
+
+
+def test_layer_rejects_mixing_with_single_paint_flags(theme_file, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "render",
+            "Hi",
+            "--theme",
+            str(theme_file),
+            "-o",
+            str(tmp_path / "x.png"),
+            "--layer",
+            "dots",
+            "--paint",
+            "lines",
+        ])
+    assert exc.value.code == 2
+    assert "Cannot combine --layer" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "bad_layer, message",
+    [
+        ("nope", "Unknown paint set"),
+        ("dots:badopt=1", "Unknown option"),
+        ("dots:spacing=abc", "expected number"),
+        ("dots:stagger=maybe", "expected true/false"),
+        ("dots:justkey", "must be key=value"),
+    ],
+)
+def test_invalid_layer_spec_exits_1(theme_file, tmp_path, capsys, bad_layer, message):
+    code = main(["render", "Hi", "--theme", str(theme_file), "-o", str(tmp_path / "x.png"), "--layer", bad_layer])
+    assert code == 1
+    assert message in capsys.readouterr().err
+
+
+def test_render_argv_multi_layer_round_trip(theme_file):
+    from textlogoroator.cli import parse_layer_spec, render_argv
+    from textlogoroator.paints import get_paint_set
+    from textlogoroator.spec import LogoSpec, PaintLayer
+    from textlogoroator.themes import load_theme
+
+    palette = load_theme(theme_file)
+    layers = (
+        PaintLayer(paint="lines", params=get_paint_set("lines").Params(angle=30.0), role="text"),
+        PaintLayer(paint="dots", params=get_paint_set("dots").Params(stagger=True, radius=5.0), role="accent"),
+        PaintLayer(paint="lines", role="surface", visible=False),
+    )
+    spec = LogoSpec(text="Hi", palette=palette, layers=layers)
+    argv = render_argv(spec, theme_file, "out.png")
+    assert argv.count("--layer") == 2  # hidden layer omitted
+    layer_args = [argv[i + 1] for i, tok in enumerate(argv) if tok == "--layer"]
+    parsed = tuple(parse_layer_spec(s) for s in layer_args)
+    assert parsed[0] == layers[0]
+    assert parsed[1] == PaintLayer(paint="dots", params=layers[1].params, role=None)  # default role omitted

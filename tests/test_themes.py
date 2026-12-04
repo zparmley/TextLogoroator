@@ -8,6 +8,7 @@ from textlogoroator.themes import (
     Palette,
     ThemeError,
     load_theme,
+    next_layer_role,
     parse_color,
     parse_themes,
     resolve_colors,
@@ -106,3 +107,22 @@ def test_role_overrides(palette):
 def test_unknown_role(palette):
     with pytest.raises(ThemeError, match="no color 'highlight'"):
         resolve_colors(palette, paint_role="highlight")
+
+
+def test_next_layer_role_prefers_distinct_accents():
+    p = Palette(
+        "t",
+        {
+            "background": (0, 0, 0),
+            "text": (240, 240, 240),
+            "accent": (255, 0, 0),
+            "accent_2": (0, 255, 0),
+            "surface": (30, 30, 30),
+        },
+    )
+    assert next_layer_role(p) == "accent"
+    assert next_layer_role(p, used_roles=["accent"]) == "accent_2"
+    assert next_layer_role(p, used_roles=["accent", "accent_2"]) == "text"
+    assert next_layer_role(p, used_roles=["accent", "accent_2", "text"]) == "surface"
+    # Cycles once all non-background roles are used.
+    assert next_layer_role(p, used_roles=["accent", "accent_2", "text", "surface"]) == "accent"

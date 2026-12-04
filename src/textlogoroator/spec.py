@@ -15,6 +15,17 @@ DEFAULT_SUPERSAMPLE = 4
 
 
 @dataclass(frozen=True)
+class PaintLayer:
+    """One paint pass composited over the background and optional letter fill."""
+
+    paint: str = DEFAULT_PAINT
+    # Instance of the paint set's ``Params``; ``None`` uses its defaults.
+    params: Any = None
+    role: str | None = None
+    visible: bool = True
+
+
+@dataclass(frozen=True)
 class LogoSpec:
     """All inputs to ``render_logo``. The CLI and the GUI both build one of these."""
 
@@ -31,6 +42,16 @@ class LogoSpec:
     base_role: str | None = None
     transparent: bool = False
     supersample: int = DEFAULT_SUPERSAMPLE
+    # Ordered bottom-to-top paint layers. When set, overrides ``paint``,
+    # ``paint_params``, and ``paint_role``.
+    layers: tuple[PaintLayer, ...] | None = None
 
-    def colors(self) -> PaintColors:
-        return resolve_colors(self.palette, self.background_role, self.paint_role, self.base_role)
+    def effective_layers(self) -> tuple[PaintLayer, ...]:
+        """Return ordered (bottom-to-top) paint layers for this spec."""
+        if self.layers is not None:
+            return self.layers
+        return (PaintLayer(paint=self.paint, params=self.paint_params, role=self.paint_role),)
+
+    def colors(self, paint_role: str | None = None) -> PaintColors:
+        role = self.paint_role if paint_role is None else paint_role
+        return resolve_colors(self.palette, self.background_role, role, self.base_role)

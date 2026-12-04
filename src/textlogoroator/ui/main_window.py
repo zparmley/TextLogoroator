@@ -6,9 +6,11 @@ and calls ``render_logo`` (see ``docs/design.md``, GUI).
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
@@ -20,6 +22,8 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -35,7 +39,14 @@ from textlogoroator.cli import render_argv
 from textlogoroator.fonts import DEFAULT_FONT, FontError, bundled_fonts
 from textlogoroator.paints import PAINT_SETS, PaintError
 from textlogoroator.render import RenderError, render_logo
-from textlogoroator.spec import DEFAULT_PADDING, DEFAULT_PAINT, DEFAULT_SIZE, DEFAULT_SUPERSAMPLE, LogoSpec
+from textlogoroator.spec import (
+    DEFAULT_PADDING,
+    DEFAULT_PAINT,
+    DEFAULT_SIZE,
+    DEFAULT_SUPERSAMPLE,
+    LogoSpec,
+    PaintLayer,
+)
 from textlogoroator.themes import (
     RGB,
     Palette,
@@ -43,6 +54,7 @@ from textlogoroator.themes import (
     bundled_sample_theme,
     default_role_keys,
     load_themes,
+    next_layer_role,
 )
 from textlogoroator.ui.settings import EXPORT_DIR, FONT_DIR, THEME_DIR, RecentDirs, default_settings_path
 from textlogoroator.ui.widgets.param_form import ParamForm
@@ -94,6 +106,34 @@ class SwatchStrip(QWidget):
             self.chips.append(chip)
 
 
+@dataclass
+class _LayerState:
+    """Mutable GUI state for one paint layer."""
+
+    paint: str = DEFAULT_PAINT
+    role: str | None = None
+    visible: bool = True
+    params_by_paint: dict[str, Any] = field(
+        default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
+    )
+
+    def to_paint_layer(self) -> PaintLayer:
+        return PaintLayer(
+            paint=self.paint,
+            params=self.params_by_paint[self.paint],
+            role=self.role,
+            visible=self.visible,
+        )
+
+    def clone(self) -> _LayerState:
+        return _LayerState(
+            paint=self.paint,
+            role=self.role,
+            visible=self.visible,
+            params_by_paint=dict(self.params_by_paint),
+        )
+
+
 class MainWindow(QMainWindow):
     """Primary TextLogoroator window."""
 
@@ -108,6 +148,10 @@ class MainWindow(QMainWindow):
         self._palette: Palette | None = None
         self._font_index = 0
         self._last_export: Path | None = None
+        # Stored bottom-to-top (index 0 is drawn first; -1 is on top).
+        self._layers: list[_LayerState] = [_LayerState(paint=DEFAULT_PAINT)]
+        self._selected_layer: int = 0
+        self._syncing_layer_ui: bool = False
 
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -206,12 +250,10 @@ class MainWindow(QMainWindow):
         form.addRow("Colors", self.swatches)
 
         self.background_combo = QComboBox()
-        self.paint_role_combo = QComboBox()
         self.base_combo = QComboBox()
-        for combo in (self.background_combo, self.paint_role_combo, self.base_combo):
+        for combo in (self.background_combo, self.base_combo):
             combo.currentIndexChanged.connect(self.schedule_render)
         form.addRow("Background", self.background_combo)
-        form.addRow("Paint", self.paint_role_combo)
         form.addRow("Letter fill", self.base_combo)
 
         self.transparent_check = QCheckBox("Transparent background")
@@ -221,27 +263,79 @@ class MainWindow(QMainWindow):
         return box
 
     def _build_paint_group(self) -> QGroupBox:
-        box = QGroupBox("Paint")
+        box = QGroupBox("Layers")
         layout = QVBoxLayout(box)
-        top = QHBoxLayout()
+
+        self.layer_list = QListWidget()
+        self.layer_list.setFixedHeight(104)
+        self.layer_list.currentRowChanged.connect(self._on_layer_row_changed)
+        self.layer_list.itemChanged.connect(self._on_layer_item_changed)
+        layout.addWidget(self.layer_list)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(4)
+        self.add_layer_button = QPushButton("Add")
+        self.add_layer_button.setObjectName("layerActionButton")
+        self.add_layer_button.setToolTip("Add a new paint layer on top")
+        self.add_layer_button.clicked.connect(lambda: self.add_layer())
+
+        self.duplicate_layer_button = QPushButton("Dup")
+        self.duplicate_layer_button.setObjectName("layerActionButton")
+        self.duplicate_layer_button.setToolTip("Duplicate the selected layer")
+        self.duplicate_layer_button.clicked.connect(self.duplicate_layer)
+
+        self.remove_layer_button = QPushButton("Remove")
+        self.remove_layer_button.setObjectName("layerActionButton")
+        self.remove_layer_button.setToolTip("Remove the selected layer")
+        self.remove_layer_button.clicked.connect(self.remove_layer)
+
+        self.move_up_button = QPushButton("Up")
+        self.move_up_button.setObjectName("layerActionButton")
+        self.move_up_button.setToolTip("Move selected layer up (drawn on top)")
+        self.move_up_button.clicked.connect(self.move_layer_up)
+
+        self.move_down_button = QPushButton("Down")
+        self.move_down_button.setObjectName("layerActionButton")
+        self.move_down_button.setToolTip("Move selected layer down (drawn behind)")
+        self.move_down_button.clicked.connect(self.move_layer_down)
+
+        for btn in (
+            self.add_layer_button,
+            self.duplicate_layer_button,
+            self.remove_layer_button,
+            self.move_up_button,
+            self.move_down_button,
+        ):
+            actions.addWidget(btn)
+        layout.addLayout(actions)
+
+        editor_form = QFormLayout()
+        paint_row = QHBoxLayout()
         self.paint_set_combo = QComboBox()
         self.param_stack = QStackedWidget()
         self.param_forms: dict[str, ParamForm] = {}
         for name, paint_set in PAINT_SETS.items():
             self.paint_set_combo.addItem(name)
             form = ParamForm(paint_set)
-            form.changed.connect(self.schedule_render)
+            form.changed.connect(self._on_param_form_changed)
             self.param_forms[name] = form
             self.param_stack.addWidget(form)
         self.paint_set_combo.currentTextChanged.connect(self._on_paint_set_changed)
-        top.addWidget(self.paint_set_combo, stretch=1)
+        paint_row.addWidget(self.paint_set_combo, stretch=1)
         self.reset_params_button = QPushButton("Reset")
-        self.reset_params_button.setToolTip("Reset this paint set's options to their defaults")
+        self.reset_params_button.setToolTip("Reset this layer's paint options to their defaults")
         self.reset_params_button.clicked.connect(lambda: self.current_param_form().reset())
-        top.addWidget(self.reset_params_button)
-        layout.addLayout(top)
+        paint_row.addWidget(self.reset_params_button)
+        editor_form.addRow("Paint", paint_row)
+
+        self.paint_role_combo = QComboBox()
+        self.paint_role_combo.currentIndexChanged.connect(self._on_layer_role_changed)
+        editor_form.addRow("Color", self.paint_role_combo)
+        layout.addLayout(editor_form)
+
         layout.addWidget(self.param_stack)
-        self.paint_set_combo.setCurrentText(DEFAULT_PAINT)
+        self._refresh_layer_list()
+        self._sync_layer_editor()
         return box
 
     def _build_preview_group(self) -> QGroupBox:
@@ -301,13 +395,12 @@ class MainWindow(QMainWindow):
         """Show ``palette`` and refill the role combos, keeping selections whose key still exists."""
         self._palette = palette
         self.swatches.set_palette(palette)
-        default_bg, default_paint = default_role_keys(palette)
+        default_bg, _ = default_role_keys(palette)
         keep = {
             self.background_combo: self.background_combo.currentData() or default_bg,
-            self.paint_role_combo: self.paint_role_combo.currentData() or default_paint,
             self.base_combo: self.base_combo.currentData(),
         }
-        fallback = {self.background_combo: default_bg, self.paint_role_combo: default_paint, self.base_combo: None}
+        fallback = {self.background_combo: default_bg, self.base_combo: None}
         for combo, wanted in keep.items():
             combo.blockSignals(True)
             combo.clear()
@@ -320,6 +413,22 @@ class MainWindow(QMainWindow):
                 index = combo.findData(fallback[combo]) if fallback[combo] is not None else 0
             combo.setCurrentIndex(index)
             combo.blockSignals(False)
+
+        self.paint_role_combo.blockSignals(True)
+        self.paint_role_combo.clear()
+        for key, rgb in palette.colors.items():
+            self.paint_role_combo.addItem(_swatch_icon(rgb), key, key)
+        self.paint_role_combo.blockSignals(False)
+
+        bg_key = self.background_combo.currentData()
+        used: list[str] = []
+        for layer in self._layers:
+            if layer.role not in palette.colors:
+                layer.role = next_layer_role(palette, used, bg_key)
+            used.append(layer.role)
+
+        self._refresh_layer_list()
+        self._sync_layer_editor()
         self.schedule_render()
 
     def current_palette(self) -> Palette | None:
@@ -356,8 +465,195 @@ class MainWindow(QMainWindow):
             self.font_combo.blockSignals(False)
         self.font_combo.setCurrentIndex(index)
 
+    # ---- layers ---------------------------------------------------------
+
+    def _row_to_layer_index(self, row: int) -> int:
+        return len(self._layers) - 1 - row
+
+    def _layer_index_to_row(self, index: int) -> int:
+        return len(self._layers) - 1 - index
+
+    def _current_layer(self) -> _LayerState:
+        return self._layers[self._selected_layer]
+
+    def _layer_item_label(self, layer: _LayerState) -> str:
+        return f"{layer.paint} ({layer.role})" if layer.role else layer.paint
+
+    def _refresh_layer_list(self) -> None:
+        """Rebuild the QListWidget rows from ``self._layers`` (top layer first)."""
+        self.layer_list.blockSignals(True)
+        self.layer_list.clear()
+        for layer in reversed(self._layers):
+            item = QListWidgetItem(self._layer_item_label(layer))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked)
+            if self._palette is not None and layer.role in self._palette.colors:
+                item.setIcon(_swatch_icon(self._palette.colors[layer.role]))
+            self.layer_list.addItem(item)
+        self.layer_list.setCurrentRow(self._layer_index_to_row(self._selected_layer))
+        self.layer_list.blockSignals(False)
+        self._update_layer_buttons()
+
+    def _update_layer_item(self, layer_index: int) -> None:
+        item = self.layer_list.item(self._layer_index_to_row(layer_index))
+        if item is None:
+            return
+        layer = self._layers[layer_index]
+        self.layer_list.blockSignals(True)
+        item.setText(self._layer_item_label(layer))
+        if self._palette is not None and layer.role in self._palette.colors:
+            item.setIcon(_swatch_icon(self._palette.colors[layer.role]))
+        self.layer_list.blockSignals(False)
+
+    def _update_layer_buttons(self) -> None:
+        count = len(self._layers)
+        self.remove_layer_button.setEnabled(count > 1)
+        self.move_up_button.setEnabled(self._selected_layer < count - 1)
+        self.move_down_button.setEnabled(self._selected_layer > 0)
+
+    def _sync_layer_editor(self) -> None:
+        """Populate the selected-layer controls from ``self._current_layer()``."""
+        layer = self._current_layer()
+        self._syncing_layer_ui = True
+        try:
+            self.paint_set_combo.blockSignals(True)
+            self.paint_set_combo.setCurrentText(layer.paint)
+            self.paint_set_combo.blockSignals(False)
+            self.param_stack.setCurrentWidget(self.param_forms[layer.paint])
+
+            form = self.param_forms[layer.paint]
+            form.blockSignals(True)
+            form.set_params(layer.params_by_paint[layer.paint])
+            form.blockSignals(False)
+
+            self.paint_role_combo.blockSignals(True)
+            if layer.role is not None:
+                idx = self.paint_role_combo.findData(layer.role)
+                if idx >= 0:
+                    self.paint_role_combo.setCurrentIndex(idx)
+            self.paint_role_combo.blockSignals(False)
+        finally:
+            self._syncing_layer_ui = False
+
+    def _on_layer_row_changed(self, row: int) -> None:
+        if row < 0 or row >= len(self._layers):
+            return
+        self._selected_layer = self._row_to_layer_index(row)
+        self._update_layer_buttons()
+        self._sync_layer_editor()
+
+    def _on_layer_item_changed(self, item: QListWidgetItem) -> None:
+        row = self.layer_list.row(item)
+        if row < 0 or row >= len(self._layers):
+            return
+        layer = self._layers[self._row_to_layer_index(row)]
+        visible = item.checkState() == Qt.CheckState.Checked
+        if layer.visible != visible:
+            layer.visible = visible
+            self.schedule_render()
+
+    def _next_default_paint(self) -> str:
+        names = list(PAINT_SETS)
+        if not names:
+            return DEFAULT_PAINT
+        used = {layer.paint for layer in self._layers}
+        for name in names:
+            if name not in used:
+                return name
+        return DEFAULT_PAINT
+
+    def add_layer(self, paint: str | None = None, role: str | None = None) -> int:
+        """Append a new layer on top of the stack and select it. Returns its bottom-to-top index."""
+        chosen_paint = paint if paint is not None else self._next_default_paint()
+        if role is not None:
+            chosen_role: str | None = role
+        elif self._palette is not None:
+            used_roles = [layer.role for layer in self._layers if layer.role is not None]
+            chosen_role = next_layer_role(self._palette, used_roles, self.background_combo.currentData())
+        else:
+            chosen_role = None
+        self._layers.append(_LayerState(paint=chosen_paint, role=chosen_role))
+        self._selected_layer = len(self._layers) - 1
+        self._refresh_layer_list()
+        self._sync_layer_editor()
+        self.schedule_render()
+        return self._selected_layer
+
+    def duplicate_layer(self) -> int:
+        """Duplicate the selected layer directly above it and select the copy."""
+        insert_at = self._selected_layer + 1
+        self._layers.insert(insert_at, self._current_layer().clone())
+        self._selected_layer = insert_at
+        self._refresh_layer_list()
+        self._sync_layer_editor()
+        self.schedule_render()
+        return self._selected_layer
+
+    def remove_layer(self) -> bool:
+        """Remove the selected layer (no-op if only one layer remains)."""
+        if len(self._layers) <= 1:
+            return False
+        self._layers.pop(self._selected_layer)
+        self._selected_layer = min(self._selected_layer, len(self._layers) - 1)
+        self._refresh_layer_list()
+        self._sync_layer_editor()
+        self.schedule_render()
+        return True
+
+    def move_layer_up(self) -> bool:
+        """Move the selected layer one step closer to the top (drawn on top)."""
+        idx = self._selected_layer
+        if idx >= len(self._layers) - 1:
+            return False
+        self._layers[idx], self._layers[idx + 1] = self._layers[idx + 1], self._layers[idx]
+        self._selected_layer = idx + 1
+        self._refresh_layer_list()
+        self.schedule_render()
+        return True
+
+    def move_layer_down(self) -> bool:
+        """Move the selected layer one step closer to the bottom (drawn behind)."""
+        idx = self._selected_layer
+        if idx <= 0:
+            return False
+        self._layers[idx], self._layers[idx - 1] = self._layers[idx - 1], self._layers[idx]
+        self._selected_layer = idx - 1
+        self._refresh_layer_list()
+        self.schedule_render()
+        return True
+
     def _on_paint_set_changed(self, name: str) -> None:
+        if self._syncing_layer_ui or name not in self.param_forms:
+            return
+        layer = self._current_layer()
+        layer.paint = name
         self.param_stack.setCurrentWidget(self.param_forms[name])
+        form = self.param_forms[name]
+        self._syncing_layer_ui = True
+        try:
+            form.blockSignals(True)
+            form.set_params(layer.params_by_paint[name])
+            form.blockSignals(False)
+        finally:
+            self._syncing_layer_ui = False
+        self._update_layer_item(self._selected_layer)
+        self.schedule_render()
+
+    def _on_layer_role_changed(self, _index: int) -> None:
+        if self._syncing_layer_ui:
+            return
+        role = self.paint_role_combo.currentData()
+        if role is None:
+            return
+        self._current_layer().role = role
+        self._update_layer_item(self._selected_layer)
+        self.schedule_render()
+
+    def _on_param_form_changed(self) -> None:
+        if self._syncing_layer_ui:
+            return
+        layer = self._current_layer()
+        layer.params_by_paint[layer.paint] = self.param_forms[layer.paint].params()
         self.schedule_render()
 
     def current_param_form(self) -> ParamForm:
@@ -369,19 +665,22 @@ class MainWindow(QMainWindow):
         """Build a ``LogoSpec`` from the controls (``None`` without a theme)."""
         if self._palette is None:
             return None
+        layers = tuple(layer.to_paint_layer() for layer in self._layers)
+        first = layers[0]
         return LogoSpec(
             text=self.text_edit.toPlainText(),
             palette=self._palette,
             font=self.font_combo.itemData(self._font_index),
             size=self.size_spin.value(),
             padding=self.padding_spin.value(),
-            paint=self.paint_set_combo.currentText(),
-            paint_params=self.current_param_form().params(),
+            paint=first.paint,
+            paint_params=first.params,
             background_role=self.background_combo.currentData(),
-            paint_role=self.paint_role_combo.currentData(),
+            paint_role=first.role,
             base_role=self.base_combo.currentData(),
             transparent=self.transparent_check.isChecked(),
             supersample=supersample,
+            layers=layers,
         )
 
     def schedule_render(self) -> None:
@@ -409,7 +708,7 @@ class MainWindow(QMainWindow):
 
     def _set_can_export(self, enabled: bool) -> None:
         self.export_button.setEnabled(enabled)
-        self.copy_command_button.setEnabled(enabled)
+        self.copy_command_button.setEnabled(enabled and self.cli_command() is not None)
 
     def default_export_dir(self) -> Path:
         remembered = self.recent_dirs.get(EXPORT_DIR)
@@ -450,6 +749,8 @@ class MainWindow(QMainWindow):
         """The POSIX-shell ``textlogoroator render`` command for the current settings."""
         spec = self.current_spec()
         if spec is None or self._theme_path is None:
+            return None
+        if not any(layer.visible for layer in spec.effective_layers()):
             return None
         output = self._last_export or Path(self.default_export_name())
         theme_name = self._palette.name if len(self._themes) > 1 else None

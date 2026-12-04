@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from textlogoroator.fonts import DEFAULT_FONT, FontError, bundled_fonts
-from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields
+from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
 from textlogoroator.render import RenderError, render_logo
 from textlogoroator.spec import (
     DEFAULT_PADDING,
@@ -16,8 +16,9 @@ from textlogoroator.spec import (
     DEFAULT_SIZE,
     DEFAULT_SUPERSAMPLE,
     LogoSpec,
+    PaintLayer,
 )
-from textlogoroator.themes import ThemeError, default_role_keys, load_theme
+from textlogoroator.themes import Palette, ThemeError, default_role_keys, load_theme
 
 PROG = "textlogoroator"
 
@@ -66,7 +67,15 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--paint-role", metavar="KEY", help="Theme key for the paint (default: accent, then text)")
     render.add_argument("--base-role", metavar="KEY", help="Theme key to fill the letters under the paint (default: none)")
     render.add_argument("--transparent", action="store_true", help="Use a transparent background")
-    render.add_argument("--paint", default=DEFAULT_PAINT, choices=list(PAINT_SETS), help=f"Paint set (default: {DEFAULT_PAINT})")
+    render.add_argument(
+        "--paint", default=None, choices=list(PAINT_SETS), help=f"Paint set (default: {DEFAULT_PAINT})"
+    )
+    render.add_argument(
+        "--layer",
+        action="append",
+        metavar="SPEC",
+        help="Paint layer 'PAINT[:key=value,...]' (bottom-to-top, repeatable; overrides --paint)",
+    )
     render.add_argument("--supersample", type=int, default=DEFAULT_SUPERSAMPLE, help=f"Drawing scale for anti-aliasing (default: {DEFAULT_SUPERSAMPLE})")
     _add_paint_params(render)
 
@@ -79,6 +88,80 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _fmt(value: Any) -> str:
     return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+def _parse_bool(raw: str, label: str) -> bool:
+    low = raw.strip().lower()
+    if low in ("true", "1", "yes", "on"):
+        return True
+    if low in ("false", "0", "no", "off"):
+        return False
+    raise PaintError(f"{label}: expected true/false, got {raw!r}")
+
+
+def parse_layer_spec(spec_text: str) -> PaintLayer:
+    """Parse ``PAINT[:key=value,...]`` into a validated ``PaintLayer``."""
+    paint_name, sep, rest = spec_text.partition(":")
+    paint_set = get_paint_set(paint_name.strip())
+    fields_by_name = {f.name: f for f in param_fields(paint_set)}
+    role: str | None = None
+    overrides: dict[str, Any] = {}
+    if sep and rest.strip():
+        for item in rest.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            if "=" not in item:
+                raise PaintError(f"Layer option {item!r} must be key=value")
+            raw_key, raw_val = item.split("=", 1)
+            key = raw_key.strip().replace("-", "_")
+            val = raw_val.strip()
+            if key == "role":
+                if not val:
+                    raise PaintError("Layer option 'role' must not be empty")
+                role = val
+                continue
+            if key not in fields_by_name:
+                raise PaintError(f"Unknown option {raw_key.strip()!r} for paint set {paint_set.name!r}")
+            f = fields_by_name[key]
+            ftype = str(f.type)
+            label = f"{paint_set.name}.{f.name}"
+            if f.type in (bool, "bool") or ftype == "bool":
+                overrides[f.name] = _parse_bool(val, label)
+            elif f.type in (int, "int") or ftype == "int":
+                try:
+                    overrides[f.name] = int(val)
+                except ValueError:
+                    raise PaintError(f"{label}: expected integer, got {val!r}") from None
+            elif f.type in (float, "float") or ftype == "float":
+                try:
+                    overrides[f.name] = float(val)
+                except ValueError:
+                    raise PaintError(f"{label}: expected number, got {val!r}") from None
+            else:
+                overrides[f.name] = val
+    params = paint_set.Params(**overrides)
+    validate_params(paint_set, params)
+    return PaintLayer(paint=paint_set.name, params=params, role=role)
+
+
+def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str | None = None) -> str:
+    """Format a ``PaintLayer`` as ``PAINT[:key=value,...]``, omitting defaults."""
+    paint_set = get_paint_set(layer.paint)
+    _, default_paint = default_role_keys(palette, background_role)
+    parts: list[str] = []
+    if layer.role is not None and layer.role != default_paint:
+        parts.append(f"role={layer.role}")
+    if layer.params is not None:
+        for f in param_fields(paint_set):
+            value = getattr(layer.params, f.name)
+            if value == f.default:
+                continue
+            if isinstance(value, bool):
+                parts.append(f"{f.name}={'true' if value else 'false'}")
+            else:
+                parts.append(f"{f.name}={_fmt(value)}")
+    return f"{layer.paint}:{','.join(parts)}" if parts else layer.paint
 
 
 def render_argv(
@@ -98,26 +181,34 @@ def render_argv(
     default_bg, _ = default_role_keys(spec.palette)
     if spec.background_role is not None and spec.background_role != default_bg:
         argv += ["--background-role", spec.background_role]
-    _, default_paint = default_role_keys(spec.palette, spec.background_role)
-    if spec.paint_role is not None and spec.paint_role != default_paint:
-        argv += ["--paint-role", spec.paint_role]
     if spec.base_role is not None:
         argv += ["--base-role", spec.base_role]
     if spec.transparent:
         argv.append("--transparent")
-    if spec.paint != DEFAULT_PAINT:
-        argv += ["--paint", spec.paint]
-    paint_set = get_paint_set(spec.paint)
-    if spec.paint_params is not None:
-        for f in param_fields(paint_set):
-            value = getattr(spec.paint_params, f.name)
-            if value == f.default:
-                continue
-            flag = _param_flag(spec.paint, f.name)
-            if isinstance(value, bool):
-                argv.append(flag if value else f"--no-{flag[2:]}")
-            else:
-                argv += [flag, _fmt(value)]
+
+    visible_layers = tuple(layer for layer in spec.effective_layers() if layer.visible)
+    if len(visible_layers) == 1:
+        layer = visible_layers[0]
+        _, default_paint = default_role_keys(spec.palette, spec.background_role)
+        if layer.role is not None and layer.role != default_paint:
+            argv += ["--paint-role", layer.role]
+        if layer.paint != DEFAULT_PAINT:
+            argv += ["--paint", layer.paint]
+        paint_set = get_paint_set(layer.paint)
+        if layer.params is not None:
+            for f in param_fields(paint_set):
+                value = getattr(layer.params, f.name)
+                if value == f.default:
+                    continue
+                flag = _param_flag(layer.paint, f.name)
+                if isinstance(value, bool):
+                    argv.append(flag if value else f"--no-{flag[2:]}")
+                else:
+                    argv += [flag, _fmt(value)]
+    else:
+        for layer in visible_layers:
+            argv += ["--layer", format_layer_spec(layer, spec.palette, spec.background_role)]
+
     if spec.supersample != DEFAULT_SUPERSAMPLE:
         argv += ["--supersample", str(spec.supersample)]
     # "--" keeps text that starts with "-" from being read as an option.
@@ -125,25 +216,43 @@ def render_argv(
     return argv
 
 
+def _has_any_paint_param(args: argparse.Namespace) -> bool:
+    return any(
+        getattr(args, _param_dest(name, f.name)) is not None
+        for name, paint_set in PAINT_SETS.items()
+        for f in param_fields(paint_set)
+    )
+
+
 def _paint_params(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Any:
     """Build the chosen paint set's Params; reject options for other paint sets."""
+    selected = args.paint or DEFAULT_PAINT
     for name, paint_set in PAINT_SETS.items():
-        if name == args.paint:
+        if name == selected:
             continue
         for f in param_fields(paint_set):
             if getattr(args, _param_dest(name, f.name)) is not None:
-                parser.error(f"{_param_flag(name, f.name)} has no effect with --paint {args.paint}")
-    paint_set = get_paint_set(args.paint)
+                parser.error(f"{_param_flag(name, f.name)} has no effect with --paint {selected}")
+    paint_set = get_paint_set(selected)
     overrides = {
         f.name: value
         for f in param_fields(paint_set)
-        if (value := getattr(args, _param_dest(args.paint, f.name))) is not None
+        if (value := getattr(args, _param_dest(selected, f.name))) is not None
     }
     return paint_set.Params(**overrides)
 
 
 def _cmd_render(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
-    params = _paint_params(parser, args)
+    if args.layer:
+        if args.paint is not None or args.paint_role is not None or _has_any_paint_param(args):
+            parser.error("Cannot combine --layer with --paint, --paint-role, or per-paint options")
+        layers: tuple[PaintLayer, ...] | None = tuple(parse_layer_spec(s) for s in args.layer)
+        paint = DEFAULT_PAINT
+        params = None
+    else:
+        layers = None
+        paint = args.paint or DEFAULT_PAINT
+        params = _paint_params(parser, args)
     if not args.output.parent.is_dir():
         raise RenderError(f"Output folder does not exist: {args.output.parent}")
     palette = load_theme(args.theme, args.theme_name)
@@ -153,13 +262,14 @@ def _cmd_render(parser: argparse.ArgumentParser, args: argparse.Namespace) -> in
         font=args.font,
         size=args.size,
         padding=args.padding,
-        paint=args.paint,
+        paint=paint,
         paint_params=params,
         background_role=args.background_role,
         paint_role=args.paint_role,
         base_role=args.base_role,
         transparent=args.transparent,
         supersample=args.supersample,
+        layers=layers,
     )
     image = render_logo(spec)
     image.save(args.output, format="PNG")

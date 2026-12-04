@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,43 @@ def default_role_keys(palette: Palette, background_role: str | None = None) -> t
         next((k for k in keys if k != bg_key), keys[0]),
     )
     return bg_key, paint_key
+
+
+_LAYER_ROLE_PREFERENCE: tuple[str, ...] = (
+    "accent",
+    "accent_2",
+    "accent_3",
+    "accent_4",
+    "text",
+    "highlight",
+    "border",
+    "muted",
+    "surface",
+)
+
+
+def next_layer_role(
+    palette: Palette,
+    used_roles: Collection[str] = (),
+    background_role: str | None = None,
+) -> str:
+    """Pick a distinct default theme key for a new paint layer.
+
+    When ``used_roles`` is empty, returns the same key as ``default_role_keys``.
+    Otherwise prefers the next unused accent/foreground key not matching the background.
+    """
+    bg_key, default_paint = default_role_keys(palette, background_role)
+    candidates: list[str] = []
+    for key in (default_paint, *_LAYER_ROLE_PREFERENCE, *palette.keys):
+        if key in palette.colors and key != bg_key and key not in candidates:
+            candidates.append(key)
+    if not candidates:
+        return bg_key
+    used = set(used_roles)
+    for key in candidates:
+        if key not in used:
+            return key
+    return candidates[len(used_roles) % len(candidates)]
 
 
 def resolve_colors(
