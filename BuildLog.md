@@ -10,28 +10,32 @@ interpret this file.
 
 ### Baseline
 
-CLI (`textlogoroator render|fonts|paints`) and PySide6 GUI
-(`textlogoroator gui`) support single- and multi-layer logos (`PaintLayer`,
-`--layer`, and the GUI **Layers** stack) with the `dots` and `lines` paint sets.
-Repo is green: `uv run pytest` passes (74 passed, 0 failed).
+CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
+and multi-layer logos with the `dots` and `lines` paint sets, using installed
+system fonts (`"Family:Style"`) or font files; no fonts are bundled. Repo is
+green: `uv run pytest` passes (93 passed, 0 failed).
 
 ### Living Docs
 
 - [README.md](README.md) — Project overview, usage, and test command.
 - [docs/design.md](docs/design.md) — Design: rendering pipeline, multi-layer
-  compositing, theme JSON format, role mapping, paint sets, CLI, GUI, package
-  layout, testing.
+  compositing, theme JSON format, role mapping, paint sets, fonts, CLI, GUI,
+  package layout, testing.
 
 ### Active Open Questions
 
 - **Q-005**: Should **Copy CLI Command** also produce a PowerShell command for
   Windows (as ImageThemeExtractor does), or is POSIX-shell only enough?
+- **Q-006**: A font file path that points to a collection (`.ttc`) always
+  loads face 0. Do users need a way to pick another face from a file (for
+  example, `path.ttc#3`, or a style combo for files in the GUI)?
 
 ### Next Steps
 
-- Click through the GUI manually on macOS: **Layers** stack (add, reorder,
-  duplicate, toggle visibility, remove), file dialogs (**Open…**, font
-  **Browse…**, **Export PNG…**), clipboard, and resizing.
+- Click through the GUI manually on macOS: font picker (type-to-search
+  popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
+  toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**),
+  clipboard, and resizing.
 - Decide whether layers need per-layer opacity or additional paint sets.
 - Measure preview speed with multiple layers at large font sizes; move preview
   rendering to a worker thread only if the GUI lags.
@@ -348,3 +352,119 @@ round-tripping, and GUI layer management.
   compositing, `--layer` parsing/round-trip, and GUI layer operations.
 - `docs/design.md`, `README.md` — Documented multi-layer compositing, `--layer`,
   and the GUI **Layers** stack.
+
+## 2026-12-03.3 System fonts replace bundled fonts
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: fonts, cli, gui, docs, tests
+
+### Summary
+
+Replaced the bundled fonts with installed system fonts. TextLogoroator now
+indexes the platform font folders with Pillow, names faces `"Family:Style"`,
+and picks a platform default font. The CLI `fonts` command lists and filters
+system fonts, and the GUI has a new `FontPicker` (searchable family, style,
+**File…**). Session `2026-12-03.2` was committed on its own first (`8997e2e`).
+
+### Outcomes
+
+- Committed the uncommitted session `2026-12-03.2` work as `8997e2e` before
+  starting (74 tests passed at that commit).
+- Implemented the system font index (`fonts.system_fonts`,
+  `fonts.font_families`), `"Family:Style"` resolution (`fonts.find_face`),
+  font-file loading, and the default font (`fonts.default_font`).
+- `textlogoroator fonts [FILTER] [--families] [--paths]` lists installed
+  faces and prints the default font; `--font` takes `"Family:Style"` or a
+  path, and is omitted from `render_argv` only when `LogoSpec.font` is
+  `None`.
+- Added the GUI `FontPicker` widget and wired it into `MainWindow`.
+- Removed fonts from the package: the wheel contains no `.ttf` files.
+  The three fonts are now test fixtures.
+- Verified on macOS: CLI renders with `"Avenir Next:Heavy"` (a face inside
+  `Avenir Next.ttc`) and with the default (`Helvetica Neue:Bold`); a typo
+  (`"Helvetica Neu"`) suggests `Helvetica Neue, Helvetica`; the GUI starts in
+  0.26 s with 333 families; offscreen screenshots checked.
+- Verification: `uv run pytest` passes (93 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-024**: Ship no fonts; use installed system fonts and font file paths —
+  Chosen by the human. The OFL fonts (`Orbitron-Black.ttf`,
+  `Orbitron-Regular.ttf`, `Audiowide-Regular.ttf`) moved to
+  `tests/fixtures/fonts/` as test-only fixtures. (Rejected: keeping bundled
+  fonts next to system fonts; Supersedes D-004 and the font part of D-015)
+- **D-025**: Name a system face `"Family:Style"` everywhere (`--font`,
+  `LogoSpec.font`, **Copy CLI Command**). Matching is case-insensitive, and a
+  missing style means the Regular-like face — Chosen by the human; readable
+  and works on any machine that has the font. (Rejected: file paths only,
+  which are machine-specific and need a face index for `.ttc` files)
+- **D-026**: Index fonts with Pillow (`ImageFont.truetype(...).getname()`)
+  over the platform font folders, user folders first, first copy wins, skip
+  `.`-prefixed (OS-private) families, and cache in-process only — No new
+  dependency, and Pillow is the renderer, so every indexed face is loadable.
+  (Rejected: `fontTools`, a new dependency; Qt `QFontDatabase`, which gives no
+  public file paths for Pillow and would need a `QGuiApplication` in the CLI;
+  `fc-list`, missing on macOS and Windows by default; an on-disk cache,
+  because a cold scan takes about 0.3 s)
+- **D-027**: `LogoSpec.font` defaults to `None`, which resolves to the first
+  installed of Helvetica Neue, Helvetica, Arial, Segoe UI, DejaVu Sans,
+  Liberation Sans or Noto Sans in Bold, else the first indexed face — A heavy
+  weight gives the paint sets room inside the strokes (the old default was
+  `Orbitron-Black`), and `None` keeps CLI commands portable. The GUI selects
+  the default as an explicit `"Family:Style"`, so its copied command includes
+  `--font`.
+- **D-028**: `TEXTLOGOROATOR_FONT_DIRS` replaces the font folder list, and an
+  autouse test fixture points it at `tests/fixtures/fonts/` — Tests must not
+  depend on installed fonts.
+- **D-029**: The GUI font control is a `FontPicker` widget: editable family
+  combo with a contains-match completer, a style combo, and **File…**. Switching
+  family keeps the style name when the new family has it — Hundreds of
+  families need search; a separate widget keeps `main_window.py` smaller.
+
+### Findings
+
+- Pillow `FreeTypeFont.getname()` returns `(family, style)`, for example
+  `("Orbitron", "Black")`. Collection faces open with `index=i` until
+  `OSError`; `read_faces` caps this at 64.
+- Stock macOS: 530 font files, 944 faces, 0.33 s cold scan. 73 families start
+  with `.` (for example `.SF NS`, `.CJK Symbols Fallback JA`). 333 public
+  families remain after removing duplicates.
+- Pitfall: `QComboBox` sizes itself to its longest item by default. With 333
+  family names, the Font group needed 368 px and clipped the fixed 360 px left
+  column. Fix: `setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon)`
+  plus `setMinimumContentsLength(12)` (`ui/widgets/font_picker.py`).
+
+### Open Questions
+
+- **Q-006**: A font file path that points to a collection (`.ttc`) always
+  loads face 0. Do users need a way to pick another face from a file (for
+  example, `path.ttc#3`, or a style combo for files in the GUI)?
+
+### Next Steps
+
+- Click through the GUI manually on macOS: font picker (type-to-search
+  popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
+  toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**),
+  clipboard, and resizing.
+- Decide whether layers need per-layer opacity or additional paint sets.
+- Measure preview speed with multiple layers at large font sizes; move preview
+  rendering to a worker thread only if the GUI lags.
+
+### Changelog
+
+- `src/textlogoroator/fonts.py` — Rewritten: `FontFace`, `system_font_dirs`,
+  `read_faces`, `system_fonts`, `font_families`, `find_face`, `default_font`,
+  `resolve_font`, `load_font`, `style_sort_key`.
+- `src/textlogoroator/spec.py` — `LogoSpec.font` defaults to `None`.
+- `src/textlogoroator/cli.py` — System-font `fonts` command; `--font` help;
+  `render_argv` omits only a `None` font.
+- `src/textlogoroator/ui/widgets/font_picker.py` — New `FontPicker`.
+- `src/textlogoroator/ui/main_window.py` — Uses `FontPicker`; `add_font_file`
+  warns on unreadable files.
+- `src/textlogoroator/assets/fonts/` → `tests/fixtures/fonts/` — Fonts are
+  test fixtures only.
+- `tests/conftest.py` — Autouse `fixture_fonts`; `tests/test_fonts.py`
+  rewritten; font tests added to `tests/test_cli.py` and `tests/test_ui.py`.
+- `docs/design.md` — New **Fonts** section; CLI, GUI, layout and testing
+  updated. `README.md` — Font examples.
+

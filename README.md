@@ -13,11 +13,11 @@ Requires Python `>=3.12` and [uv](https://docs.astral.sh/uv/).
 uv sync
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
-    --paint lines --lines-angle 30 --font Audiowide-Regular --base-role surface
+    --paint lines --lines-angle 30 --font "Avenir Next:Heavy" --base-role surface
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
     --layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true
 uv run textlogoroator gui       # open the GUI (live preview, export, copy CLI command)
-uv run textlogoroator fonts     # bundled fonts
+uv run textlogoroator fonts     # installed system fonts (Family:Style); add a filter, e.g. 'fonts avenir'
 uv run textlogoroator paints    # paint sets and their options
 uv run textlogoroator render --help
 ```

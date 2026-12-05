@@ -46,6 +46,8 @@ def test_options_for_other_paint_set_are_rejected(theme_file, tmp_path, capsys):
     [
         (["--paint-role", "highlight"], "no color 'highlight'"),
         (["--font", "No-Such-Font-xyz"], "not found"),
+        (["--font", "Orbitron:Bold"], "no style 'Bold'"),
+        (["--font", "/no/such.ttf"], "Font file not found"),
         (["--dots-spacing", "0"], "spacing must be >= 1"),
     ],
 )
@@ -63,7 +65,9 @@ def test_missing_output_folder(theme_file, tmp_path, capsys):
 
 def test_list_commands(capsys):
     assert main(["fonts"]) == 0
-    assert "Orbitron-Black" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == ["Audiowide:Regular", "Orbitron:Regular", "Orbitron:Black"]
+    assert "Default font: Audiowide:Regular" in captured.err
     assert main(["paints"]) == 0
     out = capsys.readouterr().out
     assert "--dots-spacing" in out and "--lines-angle" in out
@@ -96,14 +100,14 @@ def test_render_argv_round_trip(theme_file):
     from textlogoroator.themes import load_theme
 
     params = get_paint_set("dots").Params(spacing=9.5, stagger=True, placement="clip")
-    spec = LogoSpec(text="-dash\nline", palette=load_theme(theme_file), font="Audiowide-Regular",
+    spec = LogoSpec(text="-dash\nline", palette=load_theme(theme_file), font="Orbitron:Black",
                     size=120, padding=0, paint="dots", paint_params=params, background_role="surface",
                     paint_role="text", base_role="accent", transparent=True, supersample=3)
     argv = render_argv(spec, theme_file, "out.png", theme_name="sunset")
     args, parsed_params = _spec_from_argv(argv)
     assert args.text == "-dash\nline"
     assert parsed_params == params
-    assert (args.font, args.size, args.padding, args.supersample) == ("Audiowide-Regular", 120, 0, 3)
+    assert (args.font, args.size, args.padding, args.supersample) == ("Orbitron:Black", 120, 0, 3)
     assert (args.background_role, args.paint_role, args.base_role) == ("surface", "text", "accent")
     assert args.transparent and args.theme_name == "sunset"
 
@@ -188,3 +192,31 @@ def test_render_argv_multi_layer_round_trip(theme_file):
     parsed = tuple(parse_layer_spec(s) for s in layer_args)
     assert parsed[0] == layers[0]
     assert parsed[1] == PaintLayer(paint="dots", params=layers[1].params, role=None)  # default role omitted
+
+
+def test_fonts_command_filters(capsys, fixture_fonts):
+    assert main(["fonts", "orbitron"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Orbitron:Regular", "Orbitron:Black"]
+    assert main(["fonts", "--families"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["Audiowide", "Orbitron"]
+    assert main(["fonts", "black", "--paths"]) == 0
+    assert capsys.readouterr().out.strip() == f"Orbitron:Black\t{fixture_fonts / 'Orbitron-Black.ttf'}"
+    assert main(["fonts", "zzz"]) == 1
+    assert "No fonts match" in capsys.readouterr().err
+
+
+def test_render_with_system_font_and_default(theme_file, tmp_path):
+    from textlogoroator.cli import render_argv
+    from textlogoroator.spec import LogoSpec
+    from textlogoroator.themes import load_theme
+
+    base = ["render", "Hi", "--theme", str(theme_file), "--size", "40", "--supersample", "1"]
+    assert main([*base, "-o", str(tmp_path / "a.png"), "--font", "orbitron:black"]) == 0
+    assert main([*base, "-o", str(tmp_path / "b.png")]) == 0  # default font
+    with Image.open(tmp_path / "a.png") as a, Image.open(tmp_path / "b.png") as b:
+        assert a.tobytes() != b.tobytes()
+    # The default font (None) is omitted from commands; a chosen font is kept.
+    palette = load_theme(theme_file)
+    assert "--font" not in render_argv(LogoSpec(text="x", palette=palette), theme_file, "o.png")
+    argv = render_argv(LogoSpec(text="x", palette=palette, font="Orbitron:Black"), theme_file, "o.png")
+    assert argv[argv.index("--font") + 1] == "Orbitron:Black"

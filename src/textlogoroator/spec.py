@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from textlogoroator.fonts import DEFAULT_FONT
 from textlogoroator.themes import Palette, PaintColors, resolve_colors
 
 DEFAULT_SIZE = 200
@@ -31,7 +30,8 @@ class LogoSpec:
 
     text: str
     palette: Palette
-    font: str = DEFAULT_FONT
+    # "Family:Style", "Family", or a font file path; None uses fonts.default_font().
+    font: str | None = None
     size: int = DEFAULT_SIZE
     padding: int = DEFAULT_PADDING
     paint: str = DEFAULT_PAINT

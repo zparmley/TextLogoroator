@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from textlogoroator.fonts import FONT_DIRS_ENV, system_fonts
 from textlogoroator.themes import Palette
+
+FIXTURE_FONTS = Path(__file__).parent / "fixtures" / "fonts"
 
 BG = (18, 22, 40)
 TEXT = (244, 236, 220)
@@ -34,3 +37,15 @@ def isolated_user_dirs(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
     return home
+
+
+@pytest.fixture(autouse=True)
+def fixture_fonts(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Index only the fixture fonts (Audiowide Regular; Orbitron Regular, Black).
+
+    Tests never depend on the machine's installed fonts. With no default
+    candidate installed, the default font is the first face: ``Audiowide:Regular``.
+    """
+    monkeypatch.setenv(FONT_DIRS_ENV, str(FIXTURE_FONTS))
+    system_fonts(refresh=True)
+    return FIXTURE_FONTS

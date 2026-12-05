@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
-from textlogoroator.fonts import DEFAULT_FONT, FontError, bundled_fonts
+from textlogoroator.fonts import FontError, default_font, font_families, system_font_dirs, system_fonts
 from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
 from textlogoroator.render import RenderError, render_logo
 from textlogoroator.spec import (
@@ -59,7 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--theme", required=True, type=Path, help="ImageThemeExtractor JSON theme file")
     render.add_argument("--theme-name", help="Theme to use when the file has several themes")
     render.add_argument(
-        "--font", default=DEFAULT_FONT, help=f"Bundled font name, font file path, or system font file name (default: {DEFAULT_FONT})"
+        "--font",
+        metavar="FAMILY[:STYLE]|PATH",
+        help="System font as 'Family:Style' (e.g. 'Helvetica Neue:Bold'; style defaults to Regular) "
+        "or a font file path (default: first installed of Helvetica Neue, Helvetica, Arial, ... in Bold)",
     )
     render.add_argument("--size", type=int, default=DEFAULT_SIZE, help=f"Font size in output pixels (default: {DEFAULT_SIZE})")
     render.add_argument("--padding", type=int, default=DEFAULT_PADDING, help=f"Space around the text in pixels (default: {DEFAULT_PADDING})")
@@ -79,7 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--supersample", type=int, default=DEFAULT_SUPERSAMPLE, help=f"Drawing scale for anti-aliasing (default: {DEFAULT_SUPERSAMPLE})")
     _add_paint_params(render)
 
-    sub.add_parser("fonts", help="List bundled fonts")
+    fonts = sub.add_parser("fonts", help="List installed system fonts as Family:Style")
+    fonts.add_argument("filter", nargs="?", help="Only fonts whose name contains this text (case-insensitive)")
+    fonts.add_argument("--families", action="store_true", help="List family names only")
+    fonts.add_argument("--paths", action="store_true", help="Also print each font file path")
     sub.add_parser("paints", help="List paint sets and their parameters")
     gui = sub.add_parser("gui", help="Open the TextLogoroator window")
     gui.add_argument("--theme", type=Path, help="Theme file to open (default: the bundled sample theme)")
@@ -172,7 +178,7 @@ def render_argv(
     if theme_name is not None:
         argv += ["--theme-name", theme_name]
     argv += ["-o", str(output)]
-    if spec.font != DEFAULT_FONT:
+    if spec.font is not None:
         argv += ["--font", spec.font]
     if spec.size != DEFAULT_SIZE:
         argv += ["--size", str(spec.size)]
@@ -277,9 +283,24 @@ def _cmd_render(parser: argparse.ArgumentParser, args: argparse.Namespace) -> in
     return 0
 
 
-def _cmd_fonts() -> int:
-    for name, path in bundled_fonts().items():
-        print(f"{name}\t{path.name}")
+def _cmd_fonts(args: argparse.Namespace) -> int:
+    needle = (args.filter or "").casefold()
+    if args.families:
+        lines = [family for family in font_families() if needle in family.casefold()]
+    else:
+        lines = []
+        for face in system_fonts():
+            if needle not in face.name.casefold():
+                continue
+            location = f"\t{face.path}" + (f" (face {face.index})" if face.index else "")
+            lines.append(face.name + (location if args.paths else ""))
+    if not lines:
+        searched = ", ".join(str(d) for d in system_font_dirs())
+        print(f"No fonts match. Searched: {searched}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    if not args.filter:
+        print(f"Default font: {default_font().name}", file=sys.stderr)
     return 0
 
 
@@ -300,7 +321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "render":
             return _cmd_render(parser, args)
         if args.command == "fonts":
-            return _cmd_fonts()
+            return _cmd_fonts(args)
         if args.command == "paints":
             return _cmd_paints()
         if args.command == "gui":

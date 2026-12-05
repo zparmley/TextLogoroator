@@ -160,20 +160,58 @@ The renderer clips lines to the letter shapes.
 Planned later: multi-tone variants and combined sets (for example, dots with
 lines behind).
 
+## Fonts
+
+TextLogoroator ships no fonts. It uses the fonts installed on the system, and
+it also accepts a font file path.
+
+- **Index**: `fonts.system_fonts()` scans the platform font folders
+  recursively for `.ttf`, `.otf`, `.ttc`, `.otc` and `.dfont` files. Pillow
+  (FreeType) reads each face's family and style name. Every face in a
+  collection (`.ttc`) is indexed with its face index.
+  - The scan order is user folders first, then system folders:
+    - macOS: `~/Library/Fonts`, `/Library/Fonts`, `/System/Library/Fonts`.
+    - Windows: `%LOCALAPPDATA%\Microsoft\Windows\Fonts`, `%WINDIR%\Fonts`.
+    - Linux: `$XDG_DATA_HOME/fonts`, `~/.fonts`, `$XDG_DATA_DIRS/*/fonts`.
+  - When the same family and style appear more than once, the first one found
+    wins.
+  - Families whose names start with `.` are OS-private and are skipped.
+  - `TEXTLOGOROATOR_FONT_DIRS` (`os.pathsep`-separated) replaces the folder
+    list. The tests use it.
+- **Cache**: The index is cached in-process for each set of folders. A cold
+  scan of a stock macOS install (530 files, 944 faces) takes about 0.3 s, so
+  there is no on-disk cache.
+- **Names**: A face is named `"Family:Style"`, for example
+  `"Helvetica Neue:Bold"`.
+  - Matching is case-insensitive.
+  - With no style (`"Helvetica Neue"`), the first of Regular, Book, Roman,
+    Normal, Plain or Medium is used. If none exists, the first style is used.
+  - An unknown family suggests close matches. An unknown style lists the
+    available styles.
+- **Font files**: A value with a font suffix, or a path to an existing file,
+  is loaded as a font file (face 0).
+- **Default**: `LogoSpec.font` is `None` by default. `None` resolves to the
+  first installed face of `DEFAULT_FONT_CANDIDATES`: Helvetica Neue, Helvetica,
+  Arial, Segoe UI, DejaVu Sans, Liberation Sans or Noto Sans, all in Bold. If
+  none is installed, the first indexed face is used.
+- **Style order**: Lists order styles upright before italic and narrow widths
+  last, then by weight from Thin to Black (`fonts.style_sort_key`).
+
 ## CLI
 
 ```
 textlogoroator render TEXT --theme FILE -o OUT.png [options]
 textlogoroator gui [--theme FILE]
-textlogoroator fonts        # list bundled fonts
+textlogoroator fonts [FILTER] [--families] [--paths]   # list system fonts
 textlogoroator paints       # list paint sets and their params
 ```
 
 `render` options:
 
-- `--font NAME|PATH`: A bundled font stem (for example, `Orbitron-Black`), a
-  path to a `.ttf` or `.otf` file, or a font file name that Pillow can find in
-  the system font folders. Default: `Orbitron-Black`.
+- `--font FAMILY[:STYLE]|PATH`: A system font (for example,
+  `"Helvetica Neue:Bold"`) or a font file path. See [Fonts](#fonts). Default:
+  the platform default font. `render_argv` omits `--font` only when
+  `LogoSpec.font` is `None`.
 - `--size PX`: Font size in output pixels. Default: `200`.
 - `--padding PX`: Space around the text. Default: `40`.
 - `--theme FILE`, `--theme-name NAME`: See [Themes](#themes-imagethemeextractor-json).
@@ -201,7 +239,13 @@ and exit with code 1.
 
 - **Left column** (scrolls): groups that mirror the CLI.
   - **Text**: multi-line text.
-  - **Font**: bundled fonts plus **Browse…** for a font file; size; padding.
+  - **Font**: `ui.widgets.font_picker.FontPicker`. It has a searchable family
+    combo (the completer matches any part of the name, case-insensitive), a
+    style combo, and **File…** to choose a font file. A chosen file is added
+    at the top of the family list, and the style combo is disabled for it. When
+    the family changes, the current style is kept if the new family has it;
+    otherwise the Regular-like default is used. The window starts with the
+    default font selected as an explicit `"Family:Style"`. Size; padding.
   - **Theme**: **Open…**; a theme-name combo (enabled when the file has more
     than one theme); color chips; role combos for **Background** and
     **Letter fill** (base, `None` by default) with color icons; **Transparent
@@ -240,7 +284,7 @@ src/textlogoroator/
   cli.py             argparse subcommands
   spec.py            LogoSpec, PaintColors
   render.py          render_logo, text mask, compositing
-  fonts.py           bundled-font discovery and font resolution
+  fonts.py           system font index, Family:Style resolution, default font
   themes.py          Palette, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
   paints/dots.py
@@ -248,11 +292,11 @@ src/textlogoroator/
   ui/__init__.py     GUI main(), app stylesheet
   ui/main_window.py  MainWindow
   ui/settings.py     XDG data folder, RecentDirs
-  ui/widgets/        ParamForm, PreviewWidget
-  assets/fonts/      bundled fonts (moved from repo-root assets/ so uv_build
-                     packages them inside the wheel)
+  ui/widgets/        FontPicker, ParamForm, PreviewWidget
   assets/themes/     sample.json (GUI startup theme)
 tests/
+  fixtures/fonts/    Orbitron (Regular, Black), Audiowide (Regular): the only
+                     fonts the tests index
 ```
 
 ## Testing
@@ -261,7 +305,10 @@ Run the tests with `uv run pytest`. Cover these areas:
 
 - Theme parsing: RGB and Hex formats, more than one theme, invalid colors, and
   role fallbacks.
-- Mask rendering for bundled fonts.
+- Fonts: indexing, `"Family:Style"` matching, the default font, font files,
+  and errors. An autouse fixture sets `TEXTLOGOROATOR_FONT_DIRS` to
+  `tests/fixtures/fonts/`, so results do not depend on installed fonts.
+- Mask rendering.
 - Each paint set: paint pixels appear only inside the mask (with a small
   tolerance at anti-aliased edges).
 - A CLI end-to-end test that writes a PNG to `tmp_path`.

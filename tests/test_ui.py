@@ -128,7 +128,7 @@ def test_multi_theme_file_and_role_carry_over(window, tmp_path):
 
 def test_cli_command_reproduces_gui_render(window, tmp_path):
     window.text_edit.setPlainText("Same")
-    window.font_combo.setCurrentIndex(window.font_combo.findData("Audiowide-Regular"))
+    assert window.font_picker.set_font("Orbitron:Black")
     window.paint_set_combo.setCurrentText("lines")
     window.current_param_form().editors["spacing"].setValue(7.5)
     gui_out = window.export_png(tmp_path / "gui.png")
@@ -149,14 +149,46 @@ def test_copy_cli_command(window):
     assert text.startswith("textlogoroator render --theme ")
 
 
-def test_add_font_file_and_reset_params(window):
-    from textlogoroator.fonts import bundled_fonts
+def test_font_picker_defaults_and_styles(window):
+    picker = window.font_picker
+    assert picker.families() == ["Audiowide", "Orbitron"]
+    assert window.current_spec().font == "Audiowide:Regular"  # default font selected explicitly
+    assert not picker.set_font("Missing")
 
-    path = bundled_fonts()["Orbitron-Regular"]
-    count = window.font_combo.count()
-    window.add_font_file(path)
-    window.add_font_file(path)  # added once
-    assert window.font_combo.count() == count + 1
+    # Choosing a family keeps the current style when the family has it, else uses Regular.
+    assert picker.set_font("Orbitron:Black")
+    assert [picker.style_combo.itemText(i) for i in range(picker.style_combo.count())] == ["Regular", "Black"]
+    picker.family_combo.setCurrentIndex(picker.family_combo.findText("Audiowide"))
+    assert window.current_spec().font == "Audiowide:Regular"
+    picker.family_combo.setCurrentIndex(picker.family_combo.findText("Orbitron"))
+    picker.style_combo.setCurrentText("Black")
+    assert window.current_spec().font == "Orbitron:Black"
+    assert window._render_timer.isActive()
+
+
+def test_font_picker_typed_family(window):
+    picker = window.font_picker
+    picker.family_combo.setEditText("orbitron")
+    picker.family_combo.lineEdit().editingFinished.emit()
+    assert window.current_spec().font == "Orbitron:Regular"
+    picker.family_combo.setEditText("no such family")
+    picker.family_combo.lineEdit().editingFinished.emit()
+    assert picker.family_combo.currentText() == "Orbitron"  # restored
+
+
+def test_add_font_file_and_reset_params(window, fixture_fonts, tmp_path, no_modal_dialogs):
+    path = fixture_fonts / "Orbitron-Regular.ttf"
+    count = window.font_picker.family_combo.count()
+    assert window.add_font_file(path)
+    assert window.add_font_file(path)  # added once
+    assert window.font_picker.family_combo.count() == count + 1
+    assert window.current_spec().font == str(path)
+    assert not window.font_picker.style_combo.isEnabled()
+
+    bad = tmp_path / "bad.ttf"
+    bad.write_bytes(b"nope")
+    assert not window.add_font_file(bad)
+    assert no_modal_dialogs and "not a readable font" in no_modal_dialogs[-1]
     assert window.current_spec().font == str(path)
 
     form = window.current_param_form()

@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from textlogoroator.cli import render_argv
-from textlogoroator.fonts import DEFAULT_FONT, FontError, bundled_fonts
+from textlogoroator.fonts import FontError
 from textlogoroator.paints import PAINT_SETS, PaintError
 from textlogoroator.render import RenderError, render_logo
 from textlogoroator.spec import (
@@ -57,13 +57,13 @@ from textlogoroator.themes import (
     next_layer_role,
 )
 from textlogoroator.ui.settings import EXPORT_DIR, FONT_DIR, THEME_DIR, RecentDirs, default_settings_path
+from textlogoroator.ui.widgets.font_picker import FontPicker
 from textlogoroator.ui.widgets.param_form import ParamForm
 from textlogoroator.ui.widgets.preview import PreviewWidget
 
 DEFAULT_TEXT = "LOGO"
 PREVIEW_SUPERSAMPLE = 2
 RENDER_DEBOUNCE_MS = 150
-_BROWSE = "__browse__"
 _RENDER_ERRORS = (ThemeError, FontError, PaintError, RenderError, OSError)
 
 
@@ -146,7 +146,6 @@ class MainWindow(QMainWindow):
         self._theme_path: Path | None = None
         self._themes: dict[str, Palette] = {}
         self._palette: Palette | None = None
-        self._font_index = 0
         self._last_export: Path | None = None
         # Stored bottom-to-top (index 0 is drawn first; -1 is on top).
         self._layers: list[_LayerState] = [_LayerState(paint=DEFAULT_PAINT)]
@@ -202,15 +201,10 @@ class MainWindow(QMainWindow):
     def _build_font_group(self) -> QGroupBox:
         box = QGroupBox("Font")
         form = QFormLayout(box)
-        self.font_combo = QComboBox()
-        for stem in bundled_fonts():
-            self.font_combo.addItem(stem, stem)
-        self.font_combo.insertSeparator(self.font_combo.count())
-        self.font_combo.addItem("Browse…", _BROWSE)
-        self._font_index = max(0, self.font_combo.findData(DEFAULT_FONT))
-        self.font_combo.setCurrentIndex(self._font_index)
-        self.font_combo.currentIndexChanged.connect(self._on_font_changed)
-        form.addRow("Font", self.font_combo)
+        self.font_picker = FontPicker()
+        self.font_picker.changed.connect(self.schedule_render)
+        self.font_picker.browseRequested.connect(self._open_font_dialog)
+        form.addRow("Font", self.font_picker)
 
         self.size_spin = QSpinBox()
         self.size_spin.setRange(8, 2000)
@@ -436,34 +430,21 @@ class MainWindow(QMainWindow):
 
     # ---- fonts and paint sets -----------------------------------------
 
-    def _on_font_changed(self, index: int) -> None:
-        if self.font_combo.itemData(index) != _BROWSE:
-            self._font_index = index
-            self.schedule_render()
-            return
+    def _open_font_dialog(self) -> None:
         start = self.recent_dirs.get(FONT_DIR) or Path.home()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Choose Font", str(start), "Fonts (*.ttf *.otf *.ttc);;All Files (*)"
+            self, "Choose Font File", str(start), "Fonts (*.ttf *.otf *.ttc *.otc);;All Files (*)"
         )
         if path:
             self.add_font_file(path)
             self.recent_dirs.set(FONT_DIR, Path(path).parent)
-        else:
-            self.font_combo.blockSignals(True)
-            self.font_combo.setCurrentIndex(self._font_index)
-            self.font_combo.blockSignals(False)
 
-    def add_font_file(self, path: str | Path) -> None:
-        """Add a font file to the font list (once) and select it."""
-        resolved = str(Path(path))
-        index = self.font_combo.findData(resolved)
-        if index < 0:
-            index = self.font_combo.count() - 2  # before the separator
-            self.font_combo.blockSignals(True)
-            self.font_combo.insertItem(index, Path(resolved).name, resolved)
-            self.font_combo.setItemData(index, resolved, Qt.ItemDataRole.ToolTipRole)
-            self.font_combo.blockSignals(False)
-        self.font_combo.setCurrentIndex(index)
+    def add_font_file(self, path: str | Path) -> bool:
+        """Use a font file. Shows a warning and returns ``False`` if it is not a readable font."""
+        if self.font_picker.add_font_file(path):
+            return True
+        QMessageBox.warning(self, "Could Not Open Font", f"{Path(path).name} is not a readable font file.")
+        return False
 
     # ---- layers ---------------------------------------------------------
 
@@ -670,7 +651,7 @@ class MainWindow(QMainWindow):
         return LogoSpec(
             text=self.text_edit.toPlainText(),
             palette=self._palette,
-            font=self.font_combo.itemData(self._font_index),
+            font=self.font_picker.font(),
             size=self.size_spin.value(),
             padding=self.padding_spin.value(),
             paint=first.paint,
