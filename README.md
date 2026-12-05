@@ -1,7 +1,7 @@
 # TextLogoroator
 
 Generate stylized text logos: render text in a font, paint over the letter
-shapes with a paint set (dots, lines, ...), and color the result with an
+shapes with a paint set (dots, lines, lines-stretch, ...), and color the result with an
 [ImageThemeExtractor](https://github.com/zparmley/ImageThemeExtractor) theme.
 TextLogoroator has a CLI and a PySide6 GUI.
 
@@ -16,6 +16,8 @@ uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
     --paint lines --lines-angle 30 --font "Avenir Next:Heavy" --base-role surface
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
     --layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true
+uv run textlogoroator render "tnt" --theme theme.json -o logo.png --base-role text \
+    --paint lines-stretch --lines-stretch-angle 0 --lines-stretch-overhang 8 --lines-stretch-cap round
 uv run textlogoroator gui       # open the GUI (live preview, export, copy CLI command)
 uv run textlogoroator fonts     # installed system fonts (Family:Style); add a filter, e.g. 'fonts avenir'
 uv run textlogoroator paints    # paint sets and their options

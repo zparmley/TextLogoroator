@@ -11,9 +11,10 @@ interpret this file.
 ### Baseline
 
 CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
-and multi-layer logos with the `dots` and `lines` paint sets, using installed
-system fonts (`"Family:Style"`) or font files; no fonts are bundled. Repo is
-green: `uv run pytest` passes (93 passed, 0 failed).
+and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
+(lines take `overhang` and `cap`), using installed system fonts
+(`"Family:Style"`) or font files; no fonts are bundled. Repo is green:
+`uv run pytest` passes (104 passed, 0 failed).
 
 ### Living Docs
 
@@ -36,6 +37,9 @@ green: `uv run pytest` passes (93 passed, 0 failed).
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
   toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**),
   clipboard, and resizing.
+- Try `lines-stretch`, `overhang` and `cap` in the GUI on real logos. Check
+  that `overhang` measured along the line looks right at steep angles; if
+  not, consider measuring it straight out from the letter edge (D-033).
 - Decide whether layers need per-layer opacity or additional paint sets.
 - Measure preview speed with multiple layers at large font sizes; move preview
   rendering to a worker thread only if the GUI lags.
@@ -468,3 +472,72 @@ system fonts, and the GUI has a new `FontPicker` (searchable family, style,
 - `docs/design.md` — New **Fonts** section; CLI, GUI, layout and testing
   updated. `README.md` — Font examples.
 
+## 2026-12-05.0 lines-stretch paint set, line overhang and caps
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, paints, cli, gui, docs
+
+### Summary
+
+Added the `lines-stretch` paint set. Each stripe is one segment from the first
+letter it touches to the last, across gaps and counters. Added two params to
+`lines` and `lines-stretch`: `overhang` (px, may be negative) moves each line
+end along the line, and `cap` (`butt`, `square`, `round`, `pointed`) shapes
+the ends. The CLI flags and GUI fields come from the `Params` fields, so the
+CLI and GUI needed no changes.
+
+### Outcomes
+
+- `lines-stretch` renders as in the user's sketch ("tnt" with horizontal
+  lines spanning the word, round caps, small overhang).
+- `lines` with default params renders as before (clipped stripes).
+- GUI offscreen screenshot: **Overhang** and **Cap** fields appear in the
+  layer form, and the preview renders `lines-stretch`.
+- Committed session `2026-12-03.3` on its own (`06ae2ac`, 93 tests passing
+  at that commit), then this session in a second commit.
+- Verification: `uv run pytest` passes (104 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-030**: `lines-stretch` is a separate paint set, not a `lines` option —
+  The user named it as a new fill type; it shares `lines` params through a
+  `LinesParams` subclass.
+- **D-031**: A stripe touches a letter where any part of its thickness covers
+  a mask pixel of 50% or more — Confirmed by the user; thick lines do not drop
+  out at thin letter parts.
+- **D-032**: `lines` keeps the clipped full-canvas stripes when `overhang` is 0
+  and `cap` is `butt`; otherwise it draws segments — Existing logos keep their
+  exact look (line ends follow the letter edge). Segment ends are square to
+  the line.
+- **D-033**: `overhang` is measured along the line, not along the letter-edge
+  normal — The user chose this "for now"; it is simpler and predictable.
+- **D-034**: A segment shorter than twice a negative overhang is not drawn —
+  Confirmed by the user.
+- **D-035**: Caps extend past the segment end: `square` and `round` by half the
+  width, `pointed` by a 90° point half the width long — Matches SVG
+  `stroke-linecap` for `square` and `round`.
+- **D-036**: Segments are found with Pillow only (affine resample of the mask
+  so stripes run horizontally, band rows combined with `ImageChops.lighter`,
+  runs found with a bytes regex) — Avoids adding NumPy as a dependency.
+
+### Findings
+
+- Pillow fills polygon edges inclusively: a polygon from x 40 to 160 paints
+  columns 40 to 160. The extra column is invisible after supersampling; the
+  tests allow for it.
+- Offscreen GUI screenshots taken without the app stylesheet clip the left
+  column: Fusion's 80 px minimum button width makes the five layer buttons need
+  440 px. With the app stylesheet the Layers group needs 274 px and fits. Load
+  the stylesheet in screenshot scripts.
+- `overhang` past the canvas edge is cut off; `padding` must be large enough.
+
+### Changelog
+
+- `src/textlogoroator/paints/lines.py` — `overhang` and `cap` params;
+  `LinesStretchParams`, `LinesStretch` (`lines-stretch`); `line_segments`,
+  `segment_polygons`; `Lines.needs_clip` depends on params.
+- `tests/test_lines.py` — New: segment finding, thickness touch, overhang and
+  cap geometry, gap bridging, default clipping, render bounds, CLI round trip.
+- `docs/design.md` — `lines` params, `lines-stretch`, segment method,
+  `needs_clip` in the protocol; layout and testing notes. `README.md` —
+  `lines-stretch` example.

@@ -128,6 +128,7 @@ class PaintSet(Protocol):
     Params: type  # frozen dataclass; field defaults are the CLI/GUI defaults
     def paint(self, size: tuple[int, int], mask: Image.Image,
               colors: PaintColors, params: Any) -> Image.Image: ...  # RGBA
+    def needs_clip(self, params: Any) -> bool: ...  # renderer clips to the mask
 ```
 
 The renderer scales lengths in `Params` to output pixels × `supersample`. The
@@ -154,8 +155,32 @@ a paint set therefore needs no changes in the CLI or the GUI.
 | `spacing` | 10 px | Distance between line centers |
 | `width` | 3 px | Line thickness |
 | `angle` | 45° | Line angle, counter-clockwise (0° = horizontal) |
+| `overhang` | 0 px | Moves each line end along the line. Positive extends past the letter edge; negative stops short of it. A segment shorter than twice a negative overhang is not drawn. |
+| `cap` | `butt` | Line ends: `butt` (flat at the end), `square` (flat, extended by half the width), `round`, `pointed` (a 90° point, half the width long) |
 
-The renderer clips lines to the letter shapes.
+With `overhang` 0 and `cap` `butt`, the renderer clips full-canvas stripes to
+the letter shapes, so the line ends follow the letter edges. With any other
+`overhang` or `cap`, each stripe is drawn as separate segments, one for each
+run where it touches a letter. Segment ends are cut square to the line and
+then capped.
+
+**`lines-stretch`**: Parallel stripes, each drawn as one segment from the
+first letter it touches to the last, across the gaps between letters and
+through counters (the hole in an "O"). Stripes that touch no letter are not
+drawn. It has the same params as `lines`. It is never clipped.
+
+How segments are found (`paints/lines.py`):
+
+- A stripe touches a letter where any part of its thickness covers a mask
+  pixel of 50% or more. This is not limited to the center line, so thick lines
+  do not drop out at thin parts of a letter.
+- An affine transform resamples the mask into a square where the stripes run
+  horizontally. For each stripe, the rows under its thickness are combined
+  into one row, and the non-zero runs are its segments.
+- Segments get `overhang` and then `cap`, and are drawn as polygons (round
+  caps add a circle at each end) in canvas space.
+- `overhang` is measured along the line, not straight out from the letter
+  edge. Ends past the canvas edge are cut off; increase `padding` to keep them.
 
 Planned later: multi-tone variants and combined sets (for example, dots with
 lines behind).
@@ -288,7 +313,7 @@ src/textlogoroator/
   themes.py          Palette, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
   paints/dots.py
-  paints/lines.py
+  paints/lines.py    lines, lines-stretch (segments, overhang, caps)
   ui/__init__.py     GUI main(), app stylesheet
   ui/main_window.py  MainWindow
   ui/settings.py     XDG data folder, RecentDirs
@@ -310,7 +335,9 @@ Run the tests with `uv run pytest`. Cover these areas:
   `tests/fixtures/fonts/`, so results do not depend on installed fonts.
 - Mask rendering.
 - Each paint set: paint pixels appear only inside the mask (with a small
-  tolerance at anti-aliased edges).
+  tolerance at anti-aliased edges). `lines-stretch`, `overhang` and `cap`
+  paint outside the mask by design; they are tested on simple box masks for
+  exact segment ends.
 - A CLI end-to-end test that writes a PNG to `tmp_path`.
 - The GUI: headless tests (`QT_QPA_PLATFORM=offscreen`, as in
   ImageThemeExtractor). The tests check that the controls build the expected
