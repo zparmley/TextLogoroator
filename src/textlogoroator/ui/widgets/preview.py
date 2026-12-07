@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from PIL import Image
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import QPointF, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from textlogoroator.ui.widgets.gradient_handles import TIPS, GradientHandles
 
 _CHECK = 10
 _CHECK_LIGHT = QColor("#FFFFFF")
@@ -30,13 +32,23 @@ def _checkerboard() -> QPixmap:
 
 
 class PreviewWidget(QWidget):
-    """Show a logo scaled down to fit (never scaled up), or a centred message."""
+    """Show a logo scaled down to fit (never scaled up), or a centred message.
+
+    While the mouse is over the preview, the handles of the selected layer's gradient
+    are shown. Dragging one emits ``gradientDragged`` with the new ``Gradient``.
+    """
+
+    gradientDragged = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._pixmap: QPixmap | None = None
         self._message = ""
         self._checker = _checkerboard()
+        self._handles: GradientHandles | None = None
+        self._hovered = False
+        self._dragging: str | None = None
+        self.setMouseTracking(True)
         self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -70,6 +82,65 @@ class PreviewWidget(QWidget):
         y = (self.height() - size.height()) // 2
         return QRect(x, y, size.width(), size.height())
 
+    # ---- gradient handles -----------------------------------------------
+
+    def set_handles(self, handles: GradientHandles | None) -> None:
+        self._handles = handles
+        if handles is None:
+            self._dragging = None
+            self._show_handle_hint(None)
+        self.update()
+
+    def handles(self) -> GradientHandles | None:
+        return self._handles
+
+    def is_dragging(self) -> bool:
+        return self._dragging is not None
+
+    def _scale(self) -> float:
+        return self.image_rect().width() / self._pixmap.width() if self._pixmap is not None else 1.0
+
+    def to_widget(self, p: QPointF) -> QPointF:
+        return QPointF(self.image_rect().topLeft()) + p * self._scale()
+
+    def _to_image(self, p: QPointF) -> QPointF:
+        return (p - QPointF(self.image_rect().topLeft())) / self._scale()
+
+    def _handle_at(self, p: QPointF) -> str | None:
+        if self._handles is None or self._pixmap is None:
+            return None
+        return self._handles.handle_at(self._to_image(p), self._scale())
+
+    def _show_handle_hint(self, name: str | None) -> None:
+        self.setCursor(Qt.CursorShape.ArrowCursor if name is None else Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(TIPS.get(name, ""))
+
+    def enterEvent(self, _event) -> None:  # noqa: N802
+        self._hovered = True
+        self.update()
+
+    def leaveEvent(self, _event) -> None:  # noqa: N802
+        self._hovered = False
+        self.update()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = self._handle_at(event.position())
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = None
+            self.update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._dragging is None:
+            self._show_handle_hint(self._handle_at(event.position()))
+        elif self._handles is not None and self._pixmap is not None:
+            snap = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            gradient = self._handles.dragged(self._dragging, self._to_image(event.position()), snap)
+            if gradient != self._handles.gradient:
+                self.gradientDragged.emit(gradient)
+
     def paintEvent(self, _event) -> None:  # noqa: N802 (Qt override)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -81,4 +152,6 @@ class PreviewWidget(QWidget):
         target = self.image_rect()
         p.drawTiledPixmap(target, self._checker)
         p.drawPixmap(target, self._pixmap)
+        if self._handles is not None and (self._hovered or self._dragging is not None):
+            self._handles.paint(p, QPointF(target.topLeft()), self._scale())
         p.end()

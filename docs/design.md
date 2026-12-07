@@ -395,7 +395,8 @@ and exit with code 1.
     Down** buttons, and the selected-layer editor: paint-set combo, **Reset**,
     per-layer **Color** role combo, X/Y **Offset**, **Opacity**, a **Gradient** section (shown
     when a ramp button makes a setting fade From → To; see the
-    [gradients plan](plans/gradients.md)), and the parameter form
+    [gradients plan](plans/gradients.md); its handles can also be dragged on
+    the preview while the mouse is over it), and the parameter form
     (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
     Adding a layer picks an unused paint set and the next distinct theme role
     (`themes.next_layer_role`).
@@ -446,7 +447,8 @@ src/textlogoroator/
   ui/__init__.py     GUI main(), app stylesheet
   ui/main_window.py  MainWindow
   ui/settings.py     XDG data folder, RecentDirs
-  ui/widgets/        FontPicker, GradientEditor, ParamForm, PreviewWidget
+  ui/widgets/        FontPicker, GradientEditor, GradientHandles, ParamForm,
+                     PreviewWidget
   assets/icons/      eye.svg, eye-off.svg (layer visibility), ramp.svg (gradients)
   assets/themes/     sample.json (GUI startup theme)
 tests/

@@ -42,7 +42,7 @@ from textlogoroator.fonts import FontError, is_font_file, resolve_font
 from textlogoroator.gradient import Gradient, gradient_limits
 from textlogoroator.paints import PAINT_SETS, PaintError, font_fields, get_paint_set
 from textlogoroator.recipes import RECIPE_SUFFIX, Recipe, RecipeError, load_recipe, save_recipe
-from textlogoroator.render import RenderError, render_logo
+from textlogoroator.render import RenderError, fade_box, render_logo
 from textlogoroator.spec import (
     DEFAULT_PADDING,
     DEFAULT_PAINT,
@@ -70,6 +70,7 @@ from textlogoroator.ui.settings import (
 )
 from textlogoroator.ui.widgets.font_picker import FontPicker
 from textlogoroator.ui.widgets.gradient_editor import ColorRampRow, GradientEditor, RampRow
+from textlogoroator.ui.widgets.gradient_handles import GradientHandles
 from textlogoroator.ui.widgets.param_form import FontField, ParamForm
 from textlogoroator.ui.widgets.preview import PreviewWidget
 
@@ -215,6 +216,8 @@ class MainWindow(QMainWindow):
         self._theme_path: Path | None = None
         self._themes: dict[str, Palette] = {}
         self._palette: Palette | None = None
+        self._preview_spec: LogoSpec | None = None  # the logo shown in the preview
+        self._fade_boxes: dict[str, tuple[int, int, int, int] | None] = {}  # its gradient boxes, by span
         self._theme_file_missing = False  # showing colors saved in a recipe
         self._last_export: Path | None = None
         self._recipe_path: Path | None = None
@@ -463,6 +466,7 @@ class MainWindow(QMainWindow):
         box = QGroupBox("Preview")
         layout = QVBoxLayout(box)
         self.preview = PreviewWidget()
+        self.preview.gradientDragged.connect(self._on_gradient_dragged)
         layout.addWidget(self.preview, stretch=1)
         buttons = QHBoxLayout()
         self.open_recipe_button = QPushButton("Open Recipe…")
@@ -733,6 +737,7 @@ class MainWindow(QMainWindow):
         self._selected_layer = self._row_to_layer_index(row)
         self._update_layer_buttons()
         self._sync_layer_editor()
+        self._update_handles()
 
     def _on_layer_item_changed(self, item: QListWidgetItem) -> None:
         row = self.layer_list.row(item)
@@ -887,8 +892,13 @@ class MainWindow(QMainWindow):
         )
 
     def schedule_render(self) -> None:
-        """Restart the debounce timer; the preview renders once edits pause."""
-        self._render_timer.start()
+        """Restart the debounce timer; the preview renders once edits pause.
+
+        While a gradient handle is dragged, the preview also renders during the drag.
+        """
+        if not (self.preview.is_dragging() and self._render_timer.isActive()):
+            self._render_timer.start()
+        self._update_handles()
 
     def refresh_preview(self) -> bool:
         """Render the preview now. Returns ``True`` on success."""
@@ -905,9 +915,29 @@ class MainWindow(QMainWindow):
             self._set_can_export(False)
             return False
         self.preview.set_image(image)
+        self._fade_boxes = {}
+        self._preview_spec = spec
+        self._update_handles()
         self._set_can_export(True)
         self.statusBar().showMessage(f"{image.width}×{image.height} px")
         return True
+
+    def _update_handles(self) -> None:
+        """Show the selected layer's gradient handles on the preview."""
+        layer = self._current_layer()
+        gradient = layer.supported_gradient() if layer.visible else None
+        box = None
+        if gradient is not None and self._preview_spec is not None:
+            # Measured in the logo that is on the screen, which can be older than the controls.
+            if gradient.span not in self._fade_boxes:
+                self._fade_boxes[gradient.span] = fade_box(self._preview_spec, gradient.span)
+            box = self._fade_boxes[gradient.span]
+        offset = (layer.offset_x, layer.offset_y)
+        self.preview.set_handles(GradientHandles(gradient, box, offset) if box is not None else None)
+
+    def _on_gradient_dragged(self, gradient: Gradient) -> None:
+        self.gradient_editor.set_gradient(gradient)
+        self._on_gradient_changed()
 
     def _set_can_export(self, enabled: bool) -> None:
         self.export_button.setEnabled(enabled)

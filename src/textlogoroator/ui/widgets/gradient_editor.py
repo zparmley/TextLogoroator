@@ -205,11 +205,8 @@ class GradientBar(QWidget):
         self._change(self._dragging, round(percent))
 
     def _change(self, name: str, percent: float) -> None:
-        g = self.gradient
-        low, high = {"start": (0, g.end - 1), "end": (g.start + 1, 100), "mid": (1, 99)}[name]
-        changed = dataclasses.replace(g, **{name: float(min(high, max(low, percent)))})
-        # A fractional value from a recipe can leave less than 1 % between start and end.
-        if changed != g and 0 <= changed.start < changed.end <= 100:
+        changed = self.gradient.moved(name, percent)
+        if changed != self.gradient:
             self.set_gradient(changed)
             self.changed.emit()
 
@@ -327,6 +324,10 @@ class GradientEditor(QWidget):
         layout.addLayout(form)
         layout.addWidget(self.bar)
         layout.addLayout(percents)
+        hint = QLabel("You can also drag the handles on the preview.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self.set_gradient(Gradient())
 
     def gradient(self) -> Gradient:

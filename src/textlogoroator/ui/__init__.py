@@ -110,6 +110,10 @@ QListWidget::indicator:checked {
 QListWidget::indicator:unchecked {
     image: url("@ICONS@/eye-off.svg");
 }
+QLabel#hint {
+    color: #6B7380;
+    font-size: 11px;
+}
 QToolButton#rampButton {
     background-color: transparent;
     border: 1px solid transparent;

@@ -1,0 +1,64 @@
+{
+  "kind": "imagethemeextractor.recipe",
+  "schema_version": 1,
+  "source": "FancyScarff.jpg",
+  "num_colors": 16,
+  "seed": 42,
+  "theme_bias": "light",
+  "weights": {
+    "dominant": 0.3333333333333333,
+    "disparate": 0.3333333333333333,
+    "gradient": 0.3333333333333333
+  },
+  "exclude_background": true,
+  "exclude_colors": [],
+  "locks": {},
+  "modifiers": {
+    "warmth": 0.0,
+    "saturation": 0.0,
+    "lightness": 0.0,
+    "depth": 0.0
+  },
+  "roles": [
+    "Text",
+    "Accent",
+    "Accent 4",
+    "Shadow",
+    "Accent 3",
+    "Border",
+    "Highlight",
+    "Muted",
+    "Border 2",
+    "Muted 2",
+    "Accent 2",
+    "Divider",
+    "Surface 3",
+    "Surface 2",
+    "Surface",
+    "Background"
+  ],
+  "theme_name": "fancy_scarff_light",
+  "format": "json-rgb",
+  "destination": "fancy_scarff_light.json",
+  "result": {
+    "created_at": "2026-12-05T14:02:15+00:00",
+    "colors": {
+      "Text": "#170D17",
+      "Accent": "#15315F",
+      "Accent 4": "#64365D",
+      "Shadow": "#53514C",
+      "Accent 3": "#2468AE",
+      "Border": "#6F7667",
+      "Highlight": "#C6501E",
+      "Muted": "#B657C4",
+      "Border 2": "#9C8B89",
+      "Muted 2": "#98A296",
+      "Accent 2": "#D1AB17",
+      "Divider": "#CBBDAB",
+      "Surface 3": "#BACFCF",
+      "Surface 2": "#D4D8D2",
+      "Surface": "#D6E6E5",
+      "Background": "#EBF6F1"
+    }
+  }
+}

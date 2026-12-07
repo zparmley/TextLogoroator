@@ -18,7 +18,7 @@ offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation and line width across the text. Repo is green:
-`uv run pytest` passes (360 passed, 0 failed).
+`uv run pytest` passes (386 passed, 0 failed).
 
 ### Living Docs
 
@@ -1109,3 +1109,54 @@ for Later** in [docs/plans/gradients.md](docs/plans/gradients.md).
   `ui/widgets/gradient_editor.py` — Per-letter gradients.
 - `tests/test_gradient.py`, `tests/test_ui.py` — Per-letter tests.
 - `docs/design.md`, `docs/plans/gradients.md` — Per-letter gradients.
+
+## 2026-12-07.9 Gradient handles on the preview
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: gui, docs
+
+### Summary
+
+The gradient of the selected layer can now be dragged directly on the preview.
+The user chose this from **Saved for Later** in
+[docs/plans/gradients.md](docs/plans/gradients.md).
+
+### Outcomes
+
+- While the mouse is over the preview, handles show for start, midpoint and end,
+  and for rotation (linear) or the center (radial). The **Gradient** section and
+  the handles stay in step.
+- The preview also renders during a drag, not only when the drag pauses.
+- Tests drag the handles with simulated mouse events. Not tried by hand.
+- Verification: `uv run pytest` passes (386 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-069**: Handles show only while the mouse is over the preview — The logo is
+  otherwise clear, and no extra control is necessary.
+- **D-070**: A separate knob turns a linear gradient; start and end slide along the
+  line — A linear gradient has an angle and percentages, so free end points
+  would not stay under the mouse.
+- **D-071**: For per-letter gradients, the handles are on the widest letter — It has
+  the most room. The drag changes all letters.
+
+### Findings
+
+- On a diagonal, the ends of a linear gradient can be outside the logo. In a small
+  window they can be outside the preview; the gradient bar still works there.
+- For radial gradients, a start (or inward end) of 0 % is under the center handle.
+  Use the gradient bar to move it.
+
+### Next Steps
+
+- Try the gradient controls and preview handles by hand on macOS. Only spacing is
+  left in **Saved for Later** in the plan.
+
+### Changelog
+
+- `src/textlogoroator/ui/widgets/gradient_handles.py` — New: `GradientHandles`.
+- `src/textlogoroator/ui/widgets/preview.py` — Shows and drags the handles.
+- `src/textlogoroator/ui/main_window.py` — `_update_handles`; renders during a drag.
+- `src/textlogoroator/render.py` — `fade_box`. `gradient.py` — `Gradient.moved`.
+- `tests/test_gradient_handles.py` — New. `tests/test_ui.py` — Preview drag tests.
+- `docs/design.md`, `docs/plans/gradients.md` — Preview handles.

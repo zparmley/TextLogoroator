@@ -626,3 +626,80 @@ def test_per_letter_gradient_control(window, tmp_path):
     window.remove_layer()
     assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
     assert window.current_spec().layers == before and combo.currentData() == "letter"
+
+
+def test_drag_gradient_on_preview(window, qapp):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    preview = window.preview
+    window.show()
+    window.refresh_preview()
+    qapp.processEvents()
+    assert preview.handles() is None
+    window.opacity_ramp.toggle.click()
+    assert preview.handles() is not None
+
+    def points():
+        return preview.handles().points(preview._scale())
+
+    def drag(name, target):
+        start = preview.to_widget(points()[name]).toPoint()
+        end = preview.to_widget(target).toPoint()
+        QTest.mousePress(preview, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+        assert preview.is_dragging()
+        QTest.mouseMove(preview, (start + end) / 2)
+        QTest.mouseMove(preview, end)
+        assert window._render_timer.isActive()
+        QTest.mouseRelease(preview, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+        assert not preview.is_dragging()
+
+    def gradient():
+        return window.current_spec().layers[0].gradient
+
+    left, top, right, bottom = preview.handles().box
+    middle = (top + bottom) / 2
+    drag("start", QPointF(left + (right - left) * 0.2, middle))
+    assert gradient().start == pytest.approx(20, abs=1) and gradient().to == {"opacity": 0}
+    assert window.gradient_editor.percent_spins["start"].value() == round(gradient().start)
+    drag("angle", QPointF(left, middle))
+    assert gradient().angle == pytest.approx(90, abs=1) and window.gradient_editor.angle_spin.value() == gradient().angle
+
+    combo = window.gradient_editor.shape_combo
+    combo.setCurrentIndex(combo.findData("radial-out"))
+    drag("center", QPointF(left + (right - left) * 0.25, middle))
+    assert gradient().center_x == pytest.approx(25, abs=1)
+
+    # A press that misses the handles does nothing.
+    before = gradient()
+    QTest.mousePress(preview, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, preview.rect().topLeft())
+    QTest.mouseMove(preview, preview.rect().center())
+    QTest.mouseRelease(preview, Qt.MouseButton.LeftButton)
+    assert gradient() == before
+
+
+def test_preview_handles_follow_the_selected_layer(window):
+    from PySide6.QtCore import Qt
+
+    preview = window.preview
+    window.refresh_preview()
+    window.opacity_ramp.toggle.click()
+    text_box = preview.handles().box
+    window.offset_spins["offset_x"].setValue(10)
+    assert preview.handles().box[0] == text_box[0] + 10
+    combo = window.gradient_editor.span_combo
+    combo.setCurrentIndex(combo.findData("letter"))
+    box = preview.handles().box
+    assert box[2] - box[0] < (text_box[2] - text_box[0]) / 2
+    window.add_layer()  # no gradient
+    assert preview.handles() is None
+    window.layer_list.setCurrentRow(1)
+    assert preview.handles() is not None
+    window.layer_list.item(1).setCheckState(Qt.CheckState.Unchecked)  # hidden layer
+    assert preview.handles() is None
+    window.layer_list.item(1).setCheckState(Qt.CheckState.Checked)
+    window.text_edit.setPlainText("Longer text")
+    window.refresh_preview()
+    assert preview.handles() is not None
+    window.opacity_ramp.toggle.click()
+    assert preview.handles() is None

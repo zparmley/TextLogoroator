@@ -111,6 +111,8 @@ The gradient is saved with its layer.
    `role=accent..text`.)
 5. **Radial gradients**. (Done.)
 6. **Per-letter gradients**, where the fade restarts on each letter. (Done.)
+7. **Handles on the preview**, to drag the gradient directly on the logo. (Done.
+   They show while the mouse is over the preview.)
 
 ## Saved for Later
 
@@ -121,4 +123,3 @@ The gradient is saved with its layer.
     look.
   - **Stretch**: rows or lines move farther apart along the fade. This suits
     lines, but the fade must run across them.
-- **Handles on the preview**, to drag the gradient directly on the logo.

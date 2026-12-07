@@ -52,6 +52,13 @@ class Gradient:
         """True if any setting follows the gradient."""
         return bool(self.to) or self.to_role is not None
 
+    def moved(self, name: str, percent: float) -> Gradient:
+        """Set ``start``, ``mid`` or ``end`` as near to ``percent`` as it can go."""
+        low, high = {"start": (0, self.end - 1), "end": (self.start + 1, 100), "mid": (1, 99)}[name]
+        changed = dataclasses.replace(self, **{name: float(min(high, max(low, percent)))})
+        # A fractional value from a recipe can leave less than 1 % between start and end.
+        return changed if 0 <= changed.start < changed.end <= 100 else self
+
     def position(self, fraction: float) -> float:
         """Progress from 0 (From) to 1 (To) at ``fraction`` (0 to 1) of the way across the text."""
         t = (fraction * 100 - self.start) / (self.end - self.start)

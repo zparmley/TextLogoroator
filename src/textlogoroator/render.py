@@ -92,6 +92,14 @@ def letter_masks(spec: LogoSpec, supersample: int | None = None) -> list[LetterM
     return masks
 
 
+def fade_box(spec: LogoSpec, span: str) -> tuple[int, int, int, int] | None:
+    """The box that a gradient fades across, in output pixels: the text's, or the widest letter's."""
+    if span == "letter":
+        boxes = [(x, y, x + m.width, y + m.height) for m, (x, y) in letter_masks(spec, 1)]
+        return max(boxes, key=lambda b: b[2] - b[0], default=None)
+    return text_mask(spec, 1)[0].getbbox()
+
+
 def render_logo(spec: LogoSpec) -> Image.Image:
     """Render a logo. Returns ``RGBA`` if ``spec.transparent`` else ``RGB``."""
     resolved_layers = []
