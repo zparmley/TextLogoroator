@@ -234,11 +234,59 @@ it also accepts a font file path.
 - **Style order**: Lists order styles upright before italic and narrow widths
   last, then by weight from Thin to Black (`fonts.style_sort_key`).
 
+## Recipes
+
+A recipe (`recipes.py`) is a JSON file that fully describes one logo. The
+design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
+`<name>.recipe.json`.
+
+```json
+{
+  "kind": "textlogoroator.recipe",
+  "schema_version": 1,
+  "text": "tnt",
+  "theme": {
+    "path": "themes/sunset.json",
+    "name": "sunset",
+    "colors": {"background": "#14182B", "accent": "#FF7A45"}
+  },
+  "font": "Helvetica Neue:Bold",
+  "size": 200,
+  "padding": 40,
+  "background_role": "background",
+  "base_role": "surface",
+  "transparent": false,
+  "supersample": 4,
+  "layers": [
+    {"paint": "lines-stretch", "role": "accent", "visible": true,
+     "params": {"angle": 0.0, "span": "letter"}}
+  ],
+  "output": "tnt.png"
+}
+```
+
+- **Required**: `kind`, `schema_version`, `text`, and `theme.path` or
+  `theme.colors`. Other keys have the CLI defaults.
+- **Paths** (`theme.path`, `font_file`, `output`) are saved relative to the
+  recipe's folder, with `..` if needed. On Windows, a path on another drive is
+  absolute. They resolve against the recipe's folder, not the current folder.
+  `~` is expanded.
+- **Theme**: The theme file's current colors are used. `theme.colors` is a saved
+  copy, used only when the file is missing. The bundled sample theme is saved
+  as `bundled:sample.json`.
+- **Font**: `font` is `"Family[:Style]"`; `font_file` is a path. The default
+  font is saved by name.
+- **Layers** are in bottom-to-top order and include hidden layers.
+- **Validation**: Unknown top-level keys are ignored. Unknown paint params,
+  wrong types, newer schema versions and an `output` that is not `.png` are
+  errors. Saving over the recipe's own theme file is refused.
+
 ## CLI
 
 ```
 textlogoroator render TEXT --theme FILE -o OUT.png [options]
-textlogoroator gui [--theme FILE]
+textlogoroator render --recipe FILE [options]
+textlogoroator gui [--theme FILE] [--recipe FILE]
 textlogoroator fonts [FILTER] [--families] [--paths]   # list system fonts
 textlogoroator paints       # list paint sets and their params
 ```
@@ -253,7 +301,7 @@ textlogoroator paints       # list paint sets and their params
 - `--padding PX`: Space around the text. Default: `40`.
 - `--theme FILE`, `--theme-name NAME`: See [Themes](#themes-imagethemeextractor-json).
 - `--background-role`, `--paint-role`, `--base-role KEY`: Role overrides.
-- `--transparent`: Use a transparent background.
+- `--transparent` / `--no-transparent`: Use a transparent background.
 - `--paint NAME`: A paint set for single-layer renders. Default: `dots`.
 - Paint parameters as `--<paint>-<param>`, for example `--dots-spacing 16` or
   `--lines-angle 30`.
@@ -262,7 +310,15 @@ textlogoroator paints       # list paint sets and their params
   composited bottom to top. Cannot be combined with `--paint`, `--paint-role`,
   or `--<paint>-*`.
 - `--supersample N`: Default: `4`.
-- `-o/--output PATH`: The output PNG file. Required. The folder must exist.
+- `-o/--output PATH`: The output PNG file. The folder must exist. Required
+  unless the recipe has an `output`.
+- `--recipe FILE`: Replay a [recipe](#recipes). `TEXT`, `--theme` and `-o` are
+  then optional, and every option that is passed overrides the recipe:
+  - `--theme` drops the recipe's theme name and saved colors.
+  - `--paint`, `--paint-role` and `--<paint>-*` change the layer of a
+    single-layer recipe. They are rejected for a recipe with several layers.
+  - `--layer` replaces all layers.
+- `--save-recipe FILE`: After rendering, save the settings as a recipe.
 
 Paint options for a paint set other than `--paint` are rejected (exit code 2).
 Theme, font, paint-parameter and render errors print `textlogoroator: error: ...`
@@ -305,9 +361,17 @@ and exit with code 1.
   built by `cli.render_argv`. The command omits default values. The command
   writes to the last export path, or to `<slug>.png`. The CLI command makes
   the same PNG as **Export PNG…** (tested).
+- **Open Recipe…** (Ctrl/Cmd+O) and **Save Recipe…** (Ctrl/Cmd+S):
+  - Saving stores the last export path, or `<slug>.png` beside the recipe if
+    nothing was exported.
+  - Opening restores every control. **Export PNG…** then suggests the recipe's
+    `output`.
+  - A recipe that cannot be loaded changes nothing. Missing fonts, theme files
+    or theme colors are replaced, and one warning lists them.
+  - With saved colors (no theme file), **Copy CLI Command** is disabled.
 - **Theme switch**: When the theme changes, each role combo keeps its key if
   the new palette has that key. Otherwise the combo uses the default.
-- **Settings**: The last-used theme, font and export folders are kept in
+- **Settings**: The last-used theme, font, export and recipe folders are kept in
   `$XDG_DATA_HOME/textlogoroator/settings.json`
   (`~/.local/share/textlogoroator/settings.json` by default).
 - The GUI does not contain rendering logic. The GUI only builds a `LogoSpec`
@@ -322,6 +386,7 @@ src/textlogoroator/
   spec.py            LogoSpec, PaintColors
   render.py          render_logo, text mask, compositing
   fonts.py           system font index, Family:Style resolution, default font
+  recipes.py         Recipe, load_recipe, save_recipe
   themes.py          Palette, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
   paints/dots.py
@@ -346,6 +411,8 @@ Run the tests with `uv run pytest`. Cover these areas:
   and errors. An autouse fixture sets `TEXTLOGOROATOR_FONT_DIRS` to
   `tests/fixtures/fonts/`, so results do not depend on installed fonts.
 - Mask rendering.
+- Recipes: round trips, relative paths, missing inputs, invalid files, CLI
+  overrides, and that GUI and CLI renders of one recipe match.
 - Each paint set: paint pixels appear only inside the mask (with a small
   tolerance at anti-aliased edges). `lines-stretch`, `overhang` and `cap`
   paint outside the mask by design; they are tested on simple box masks for

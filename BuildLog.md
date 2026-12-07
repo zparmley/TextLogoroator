@@ -13,14 +13,15 @@ interpret this file.
 CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
 and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`), using installed system fonts
-(`"Family:Style"`) or font files; no fonts are bundled. Repo is green:
-`uv run pytest` passes (112 passed, 0 failed).
+(`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
+restore a complete logo in the CLI and GUI. Repo is green:
+`uv run pytest` passes (143 passed, 0 failed).
 
 ### Living Docs
 
 - [README.md](README.md) — Project overview, usage, and test command.
 - [docs/design.md](docs/design.md) — Design: rendering pipeline, multi-layer
-  compositing, theme JSON format, role mapping, paint sets, fonts, CLI, GUI,
+  compositing, theme JSON format, role mapping, paint sets, fonts, recipes, CLI, GUI,
   package layout, testing.
 
 ### Active Open Questions
@@ -35,7 +36,8 @@ and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
 
 - Click through the GUI manually on macOS: font picker (type-to-search
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
-  toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**),
+  toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
+  **Open Recipe…**, **Save Recipe…**),
   clipboard, and resizing.
 - Try `lines-stretch`, `span`, `overhang` and `cap` in the GUI on real logos. Check
   that `overhang` measured along the line looks right at steep angles; if
@@ -587,3 +589,60 @@ text as before.
   cropped masks.
 - `tests/test_lines.py` — Span and letter mask tests.
 - `docs/design.md` — `span` and letter masks.
+
+## 2026-12-06.1 Recipe files
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: cli, gui, recipes, docs
+
+### Summary
+
+Added recipes: JSON files that hold every setting for one logo, with paths
+relative to the recipe file. The design follows ImageThemeExtractor. The CLI
+has `render --recipe` and `--save-recipe`. The GUI has **Open Recipe…** and
+**Save Recipe…**, and `gui --recipe` opens one at startup.
+
+### Outcomes
+
+- A recipe saved in the GUI renders the same pixels in the CLI (tested).
+- A folder with a recipe, theme and font file still renders after it is moved
+  (tested).
+- Offscreen GUI screenshot: a recipe restores the window, and the buttons fit.
+  The file dialogs were not tried by hand.
+- Verification: `uv run pytest` passes (143 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-039**: Follow ImageThemeExtractor's recipe design: `kind` and
+  `schema_version` header, `.recipe.json` suffix, paths relative to the recipe,
+  `--recipe` with option overrides — Requested by the user.
+- **D-040**: A recipe also stores a copy of the theme colors, used only when
+  the theme file is missing — The user asked for self-contained recipes.
+  When the file exists it wins, so theme edits reach existing recipes.
+- **D-041**: The default font is saved by name — The default differs between
+  machines.
+- **D-042**: Recipe `output` must be a `.png` file — A recipe from another
+  person must not overwrite other kinds of files.
+- **D-043**: The GUI opens a recipe with missing parts and lists the changes in
+  one warning; a recipe that cannot be loaded changes nothing — One missing
+  font must not block the rest of the recipe.
+
+### Findings
+
+- Screenshot scripts that only call `processEvents()` show widgets that were
+  removed with `deleteLater()` (for example, doubled color chips). Deferred
+  deletes need a running event loop.
+
+### Changelog
+
+- `src/textlogoroator/recipes.py` — New: `Recipe`, `load_recipe`,
+  `save_recipe`.
+- `src/textlogoroator/cli.py` — `--recipe`, `--save-recipe`,
+  `--no-transparent`, `gui --recipe`; `_recipe_from_args`.
+- `src/textlogoroator/fonts.py` — `is_font_file`.
+- `src/textlogoroator/ui/` — Recipe buttons, `save_recipe`, `open_recipe`;
+  recent recipe folder.
+- `tests/test_recipes.py` — New. `tests/test_ui.py`, `tests/test_cli.py` —
+  Recipe tests and updates.
+- `docs/design.md` — New **Recipes** section; CLI and GUI updated. `README.md` —
+  Recipe usage.

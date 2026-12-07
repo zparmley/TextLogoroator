@@ -1,14 +1,16 @@
-"""Command-line interface: ``textlogoroator render|fonts|paints``."""
+"""Command-line interface: ``textlogoroator render|fonts|paints|gui``."""
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 from pathlib import Path
 from typing import Any, Sequence
 
 from textlogoroator.fonts import FontError, default_font, font_families, system_font_dirs, system_fonts
 from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
+from textlogoroator.recipes import Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, render_logo
 from textlogoroator.spec import (
     DEFAULT_PADDING,
@@ -18,7 +20,7 @@ from textlogoroator.spec import (
     LogoSpec,
     PaintLayer,
 )
-from textlogoroator.themes import Palette, ThemeError, default_role_keys, load_theme
+from textlogoroator.themes import Palette, ThemeError, default_role_keys
 
 PROG = "textlogoroator"
 
@@ -54,9 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     render = sub.add_parser("render", help="Render a logo to a PNG file")
-    render.add_argument("text", help="Logo text (use a literal newline for several lines)")
-    render.add_argument("-o", "--output", required=True, type=Path, help="Output PNG path")
-    render.add_argument("--theme", required=True, type=Path, help="ImageThemeExtractor JSON theme file")
+    render.add_argument("text", nargs="?", help="Logo text (use a literal newline for several lines)")
+    render.add_argument("-o", "--output", type=Path, help="Output PNG path (required unless the recipe has one)")
+    render.add_argument("--theme", type=Path, help="ImageThemeExtractor JSON theme file (required without --recipe)")
+    render.add_argument("--recipe", type=Path, help="Recipe file to replay; any other option overrides its value")
+    render.add_argument("--save-recipe", metavar="FILE", type=Path, help="Also save these settings as a recipe file")
     render.add_argument("--theme-name", help="Theme to use when the file has several themes")
     render.add_argument(
         "--font",
@@ -64,12 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="System font as 'Family:Style' (e.g. 'Helvetica Neue:Bold'; style defaults to Regular) "
         "or a font file path (default: first installed of Helvetica Neue, Helvetica, Arial, ... in Bold)",
     )
-    render.add_argument("--size", type=int, default=DEFAULT_SIZE, help=f"Font size in output pixels (default: {DEFAULT_SIZE})")
-    render.add_argument("--padding", type=int, default=DEFAULT_PADDING, help=f"Space around the text in pixels (default: {DEFAULT_PADDING})")
+    render.add_argument("--size", type=int, help=f"Font size in output pixels (default: {DEFAULT_SIZE})")
+    render.add_argument("--padding", type=int, help=f"Space around the text in pixels (default: {DEFAULT_PADDING})")
     render.add_argument("--background-role", metavar="KEY", help="Theme key for the background (default: background)")
     render.add_argument("--paint-role", metavar="KEY", help="Theme key for the paint (default: accent, then text)")
     render.add_argument("--base-role", metavar="KEY", help="Theme key to fill the letters under the paint (default: none)")
-    render.add_argument("--transparent", action="store_true", help="Use a transparent background")
+    render.add_argument("--transparent", action=argparse.BooleanOptionalAction, default=None, help="Use a transparent background")
     render.add_argument(
         "--paint", default=None, choices=list(PAINT_SETS), help=f"Paint set (default: {DEFAULT_PAINT})"
     )
@@ -79,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SPEC",
         help="Paint layer 'PAINT[:key=value,...]' (bottom-to-top, repeatable; overrides --paint)",
     )
-    render.add_argument("--supersample", type=int, default=DEFAULT_SUPERSAMPLE, help=f"Drawing scale for anti-aliasing (default: {DEFAULT_SUPERSAMPLE})")
+    render.add_argument("--supersample", type=int, help=f"Drawing scale for anti-aliasing (default: {DEFAULT_SUPERSAMPLE})")
     _add_paint_params(render)
 
     fonts = sub.add_parser("fonts", help="List installed system fonts as Family:Style")
@@ -89,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("paints", help="List paint sets and their parameters")
     gui = sub.add_parser("gui", help="Open the TextLogoroator window")
     gui.add_argument("--theme", type=Path, help="Theme file to open (default: the bundled sample theme)")
+    gui.add_argument("--recipe", type=Path, help="Recipe file to open")
     return parser
 
 
@@ -230,9 +235,9 @@ def _has_any_paint_param(args: argparse.Namespace) -> bool:
     )
 
 
-def _paint_params(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Any:
-    """Build the chosen paint set's Params; reject options for other paint sets."""
-    selected = args.paint or DEFAULT_PAINT
+def _paint_params(parser: argparse.ArgumentParser, args: argparse.Namespace, layer: PaintLayer) -> Any:
+    """Build the chosen paint set's Params on top of ``layer``; reject options for other paint sets."""
+    selected = args.paint or layer.paint
     for name, paint_set in PAINT_SETS.items():
         if name == selected:
             continue
@@ -245,41 +250,72 @@ def _paint_params(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         for f in param_fields(paint_set)
         if (value := getattr(args, _param_dest(selected, f.name))) is not None
     }
+    if selected == layer.paint and layer.params is not None:
+        return dataclasses.replace(layer.params, **overrides)
     return paint_set.Params(**overrides)
 
 
-def _cmd_render(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
-    if args.layer:
-        if args.paint is not None or args.paint_role is not None or _has_any_paint_param(args):
-            parser.error("Cannot combine --layer with --paint, --paint-role, or per-paint options")
-        layers: tuple[PaintLayer, ...] | None = tuple(parse_layer_spec(s) for s in args.layer)
-        paint = DEFAULT_PAINT
-        params = None
+def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Recipe:
+    """Apply the options that were passed on top of ``--recipe``, or on top of the defaults."""
+    if args.recipe is None:
+        missing = [n for n, v in (("text", args.text), ("--theme", args.theme), ("-o/--output", args.output)) if v is None]
+        if missing:
+            parser.error(f"the following arguments are required: {', '.join(missing)} (or --recipe)")
+        base = Recipe(text=args.text)
     else:
-        layers = None
-        paint = args.paint or DEFAULT_PAINT
-        params = _paint_params(parser, args)
-    if not args.output.parent.is_dir():
-        raise RenderError(f"Output folder does not exist: {args.output.parent}")
-    palette = load_theme(args.theme, args.theme_name)
-    spec = LogoSpec(
-        text=args.text,
-        palette=palette,
-        font=args.font,
-        size=args.size,
-        padding=args.padding,
-        paint=paint,
-        paint_params=params,
-        background_role=args.background_role,
-        paint_role=args.paint_role,
-        base_role=args.base_role,
-        transparent=args.transparent,
-        supersample=args.supersample,
-        layers=layers,
-    )
+        base = load_recipe(args.recipe)
+
+    changes: dict[str, Any] = {
+        name: value
+        for name in ("text", "font", "size", "padding", "background_role", "base_role", "transparent", "supersample", "output")
+        if (value := getattr(args, name)) is not None
+    }
+    if args.theme is not None:  # another file: the recipe's theme name and saved colors do not apply
+        changes.update(theme_path=args.theme, theme_name=args.theme_name, palette=None)
+    elif args.theme_name is not None:
+        changes["theme_name"] = args.theme_name
+        if args.theme_name != base.theme_name:
+            changes["palette"] = None
+
+    paint_options = args.paint is not None or args.paint_role is not None or _has_any_paint_param(args)
+    if args.layer:
+        if paint_options:
+            parser.error("Cannot combine --layer with --paint, --paint-role, or per-paint options")
+        changes["layers"] = tuple(parse_layer_spec(s) for s in args.layer)
+    elif paint_options:
+        if len(base.layers) > 1:
+            parser.error("The recipe has several layers; use --layer to replace them")
+        layer = base.layers[0]
+        changes["layers"] = (
+            dataclasses.replace(
+                layer,
+                paint=args.paint or layer.paint,
+                params=_paint_params(parser, args, layer),
+                role=args.paint_role if args.paint_role is not None else layer.role,
+            ),
+        )
+    recipe = dataclasses.replace(base, **changes)
+    if recipe.output is None:
+        parser.error("the recipe has no output path; use -o/--output")
+    return recipe
+
+
+def _cmd_render(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    recipe = _recipe_from_args(parser, args)
+    output = recipe.output
+    assert output is not None
+    if not output.parent.is_dir():
+        raise RenderError(f"Output folder does not exist: {output.parent}")
+    if args.save_recipe is not None and not args.save_recipe.parent.is_dir():
+        raise RecipeError(f"Recipe folder does not exist: {args.save_recipe.parent}")
+    if recipe.uses_saved_colors() and recipe.theme_path is not None:
+        print(f"{PROG}: theme file {recipe.theme_path} not found; using the colors saved in the recipe", file=sys.stderr)
+    spec = recipe.to_spec()
     image = render_logo(spec)
-    image.save(args.output, format="PNG")
-    print(f"Wrote {args.output} ({image.width}x{image.height})")
+    image.save(output, format="PNG")
+    print(f"Wrote {output} ({image.width}x{image.height})")
+    if args.save_recipe is not None:
+        print(f"Wrote {save_recipe(Recipe.from_spec(spec, recipe.theme_path, output), args.save_recipe)}")
     return 0
 
 
@@ -327,8 +363,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "gui":
             from textlogoroator.ui import main as gui_main
 
-            return gui_main(theme=args.theme)
-    except (ThemeError, FontError, PaintError, RenderError) as exc:
+            return gui_main(theme=args.theme, recipe=args.recipe)
+    except (ThemeError, FontError, PaintError, RecipeError, RenderError) as exc:
         print(f"{PROG}: error: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:

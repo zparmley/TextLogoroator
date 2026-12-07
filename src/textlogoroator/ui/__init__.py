@@ -115,7 +115,7 @@ QPushButton#layerActionButton {
 _windows: list[MainWindow] = []
 
 
-def main(theme: str | Path | None = None) -> int:
+def main(theme: str | Path | None = None, recipe: str | Path | None = None) -> int:
     """Open the TextLogoroator window. Returns the event loop's exit code."""
     app = QApplication.instance()
     owns_app = app is None
@@ -127,6 +127,8 @@ def main(theme: str | Path | None = None) -> int:
 
     window = MainWindow(theme_path=Path(theme) if theme else None)
     window.show()
+    if recipe:
+        window.open_recipe(recipe)
     _windows.append(window)
     return app.exec() if owns_app else 0
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -36,8 +36,9 @@ from PySide6.QtWidgets import (
 )
 
 from textlogoroator.cli import render_argv
-from textlogoroator.fonts import FontError
+from textlogoroator.fonts import FontError, is_font_file, resolve_font
 from textlogoroator.paints import PAINT_SETS, PaintError
+from textlogoroator.recipes import RECIPE_SUFFIX, Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, render_logo
 from textlogoroator.spec import (
     DEFAULT_PADDING,
@@ -56,7 +57,14 @@ from textlogoroator.themes import (
     load_themes,
     next_layer_role,
 )
-from textlogoroator.ui.settings import EXPORT_DIR, FONT_DIR, THEME_DIR, RecentDirs, default_settings_path
+from textlogoroator.ui.settings import (
+    EXPORT_DIR,
+    FONT_DIR,
+    RECIPE_DIR,
+    THEME_DIR,
+    RecentDirs,
+    default_settings_path,
+)
 from textlogoroator.ui.widgets.font_picker import FontPicker
 from textlogoroator.ui.widgets.param_form import ParamForm
 from textlogoroator.ui.widgets.preview import PreviewWidget
@@ -64,6 +72,7 @@ from textlogoroator.ui.widgets.preview import PreviewWidget
 DEFAULT_TEXT = "LOGO"
 PREVIEW_SUPERSAMPLE = 2
 RENDER_DEBOUNCE_MS = 150
+_RECIPE_FILTER = "Recipe Files (*.recipe.json *.json);;All Files (*)"
 _RENDER_ERRORS = (ThemeError, FontError, PaintError, RenderError, OSError)
 
 
@@ -117,6 +126,13 @@ class _LayerState:
         default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
     )
 
+    @classmethod
+    def from_paint_layer(cls, layer: PaintLayer, default_role: str) -> _LayerState:
+        state = cls(paint=layer.paint, role=layer.role or default_role, visible=layer.visible)
+        if layer.params is not None:
+            state.params_by_paint[layer.paint] = layer.params
+        return state
+
     def to_paint_layer(self) -> PaintLayer:
         return PaintLayer(
             paint=self.paint,
@@ -146,7 +162,11 @@ class MainWindow(QMainWindow):
         self._theme_path: Path | None = None
         self._themes: dict[str, Palette] = {}
         self._palette: Palette | None = None
+        self._theme_file_missing = False  # showing colors saved in a recipe
         self._last_export: Path | None = None
+        self._recipe_path: Path | None = None
+        self._recipe_output: Path | None = None  # export path suggested by an opened recipe
+        self._supersample = DEFAULT_SUPERSAMPLE
         # Stored bottom-to-top (index 0 is drawn first; -1 is on top).
         self._layers: list[_LayerState] = [_LayerState(paint=DEFAULT_PAINT)]
         self._selected_layer: int = 0
@@ -338,6 +358,16 @@ class MainWindow(QMainWindow):
         self.preview = PreviewWidget()
         layout.addWidget(self.preview, stretch=1)
         buttons = QHBoxLayout()
+        self.open_recipe_button = QPushButton("Open Recipe…")
+        self.open_recipe_button.setToolTip("Restore a saved recipe: text, font, theme, layers and export path")
+        self.open_recipe_button.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_recipe_button.clicked.connect(self._open_recipe_dialog)
+        buttons.addWidget(self.open_recipe_button)
+        self.save_recipe_button = QPushButton("Save Recipe…")
+        self.save_recipe_button.setToolTip("Save all settings as a recipe file")
+        self.save_recipe_button.setShortcut(QKeySequence.StandardKey.Save)
+        self.save_recipe_button.clicked.connect(self._save_recipe_dialog)
+        buttons.addWidget(self.save_recipe_button)
         buttons.addStretch(1)
         self.copy_command_button = QPushButton("Copy CLI Command")
         self.copy_command_button.setToolTip("Copy the textlogoroator render command for these settings")
@@ -360,18 +390,26 @@ class MainWindow(QMainWindow):
         except ThemeError as exc:
             QMessageBox.warning(self, "Could Not Open Theme", str(exc))
             return False
-        self._theme_path = resolved
+        self._set_themes(resolved, themes, next(iter(themes.values())))
+        self.statusBar().showMessage(f"Opened theme {resolved.name}", 3000)
+        return True
+
+    def _set_themes(
+        self, path: Path | None, themes: dict[str, Palette], palette: Palette, missing: bool = False
+    ) -> None:
+        self._theme_path = path
+        self._theme_file_missing = missing
         self._themes = themes
-        self.theme_label.setText(resolved.name)
-        self.theme_label.setToolTip(str(resolved))
+        name = path.name if path is not None else palette.name
+        self.theme_label.setText(f"{name} (saved colors)" if missing else name)
+        self.theme_label.setToolTip(f"{path or name}" + (" — file not found; using the recipe's colors" if missing else ""))
         self.theme_name_combo.blockSignals(True)
         self.theme_name_combo.clear()
         self.theme_name_combo.addItems(list(themes))
+        self.theme_name_combo.setCurrentText(palette.name)
         self.theme_name_combo.setEnabled(len(themes) > 1)
         self.theme_name_combo.blockSignals(False)
-        self._apply_palette(next(iter(themes.values())))
-        self.statusBar().showMessage(f"Opened theme {resolved.name}", 3000)
-        return True
+        self._apply_palette(palette)
 
     def _open_theme_dialog(self) -> None:
         start = self.recent_dirs.get(THEME_DIR) or Path.home()
@@ -642,7 +680,7 @@ class MainWindow(QMainWindow):
 
     # ---- spec, preview, export ------------------------------------------
 
-    def current_spec(self, supersample: int = DEFAULT_SUPERSAMPLE) -> LogoSpec | None:
+    def current_spec(self, supersample: int | None = None) -> LogoSpec | None:
         """Build a ``LogoSpec`` from the controls (``None`` without a theme)."""
         if self._palette is None:
             return None
@@ -660,7 +698,7 @@ class MainWindow(QMainWindow):
             paint_role=first.role,
             base_role=self.base_combo.currentData(),
             transparent=self.transparent_check.isChecked(),
-            supersample=supersample,
+            supersample=supersample if supersample is not None else self._supersample,
             layers=layers,
         )
 
@@ -708,6 +746,8 @@ class MainWindow(QMainWindow):
             return None
         if path is None:
             start = self.default_export_dir() / self.default_export_name()
+            if self._recipe_output is not None and self._recipe_output.parent.is_dir():
+                start = self._recipe_output
             chosen, _ = QFileDialog.getSaveFileName(self, "Export PNG", str(start), "PNG Images (*.png)")
             if not chosen:
                 return None
@@ -722,6 +762,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Export Failed", str(exc))
             return None
         self._last_export = target
+        self._recipe_output = None
         self.recent_dirs.set(EXPORT_DIR, target.parent)
         self.statusBar().showMessage(f"Exported {target.name} ({image.width}×{image.height})", 5000)
         return target
@@ -729,7 +770,7 @@ class MainWindow(QMainWindow):
     def cli_command(self) -> str | None:
         """The POSIX-shell ``textlogoroator render`` command for the current settings."""
         spec = self.current_spec()
-        if spec is None or self._theme_path is None:
+        if spec is None or self._theme_path is None or self._theme_file_missing:
             return None
         if not any(layer.visible for layer in spec.effective_layers()):
             return None
@@ -744,3 +785,110 @@ class MainWindow(QMainWindow):
         QGuiApplication.clipboard().setText(command)
         self.statusBar().showMessage("Copied CLI command to clipboard", 3000)
 
+    # ---- recipes --------------------------------------------------------
+
+    def default_recipe_path(self) -> Path:
+        if self._recipe_path is not None and self._recipe_path.parent.is_dir():
+            return self._recipe_path
+        folder = self.recent_dirs.get(RECIPE_DIR) or self.default_export_dir()
+        return folder / f"{slugify(self.text_edit.toPlainText())}{RECIPE_SUFFIX}"
+
+    def _save_recipe_dialog(self) -> None:
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, "Save Recipe", str(self.default_recipe_path()), _RECIPE_FILTER
+        )
+        if not chosen:
+            return
+        target = Path(chosen)
+        if target.suffix.lower() != ".json":
+            target = target.with_name(target.name + RECIPE_SUFFIX)
+            # The dialog only asked about the name as typed.
+            if target.exists() and QMessageBox.question(
+                self, "Save Recipe", f"{target.name} already exists. Replace it?"
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        self.save_recipe(target)
+
+    def save_recipe(self, path: str | Path) -> Path | None:
+        """Save the current settings. Shows a warning and returns ``None`` on failure."""
+        spec = self.current_spec()
+        if spec is None:
+            return None
+        target = Path(path)
+        # Not exported yet: put the PNG beside the recipe.
+        output = self._last_export or target.parent / self.default_export_name()
+        try:
+            saved = save_recipe(Recipe.from_spec(spec, self._theme_path, output), target)
+        except (RecipeError, FontError, OSError) as exc:
+            QMessageBox.warning(self, "Save Recipe Failed", str(exc))
+            return None
+        self._recipe_path = saved
+        self.recent_dirs.set(RECIPE_DIR, saved.parent)
+        self.statusBar().showMessage(f"Saved recipe {saved.name}", 3000)
+        return saved
+
+    def _open_recipe_dialog(self) -> None:
+        start = self.recent_dirs.get(RECIPE_DIR) or self.default_export_dir()
+        chosen, _ = QFileDialog.getOpenFileName(self, "Open Recipe", str(start), _RECIPE_FILTER)
+        if chosen:
+            self.open_recipe(chosen)
+
+    def open_recipe(self, path: str | Path) -> bool:
+        """Restore every control from a recipe.
+
+        A recipe that cannot be loaded changes nothing. Parts that this machine
+        lacks (a font, a theme color) are replaced, and one warning lists them.
+        """
+        resolved = Path(path).expanduser().absolute()
+        try:
+            recipe = load_recipe(resolved)
+            palette = recipe.load_palette()
+            missing = recipe.uses_saved_colors()
+            themes = {palette.name: palette} if missing else load_themes(recipe.theme_path)
+        except (RecipeError, ThemeError) as exc:
+            QMessageBox.warning(self, "Open Recipe Failed", str(exc))
+            return False
+
+        notes: list[str] = []
+        if missing and recipe.theme_path is not None:
+            notes.append(f"Theme file not found: {recipe.theme_path}. Using the colors saved in the recipe.")
+        roles = [recipe.background_role, recipe.base_role, *(layer.role for layer in recipe.layers)]
+        for role in dict.fromkeys(r for r in roles if r is not None and r not in palette.colors):
+            notes.append(f"The theme has no color {role!r}. Using a default color.")
+
+        bg_key = recipe.background_role if recipe.background_role in palette.colors else default_role_keys(palette)[0]
+        default_paint = default_role_keys(palette, bg_key)[1]
+        self._layers = [_LayerState.from_paint_layer(layer, default_paint) for layer in recipe.layers]
+        self._selected_layer = len(self._layers) - 1
+        self._set_themes(recipe.theme_path, themes, palette, missing)
+        self.background_combo.setCurrentIndex(self.background_combo.findData(bg_key))
+        base_index = self.base_combo.findData(recipe.base_role) if recipe.base_role is not None else 0
+        self.base_combo.setCurrentIndex(max(0, base_index))
+        self.transparent_check.setChecked(recipe.transparent)
+
+        self.text_edit.setPlainText(recipe.text)
+        try:
+            face = resolve_font(recipe.font)
+            if recipe.font is not None and is_font_file(recipe.font):
+                self.font_picker.add_font_file(recipe.font)
+            else:
+                self.font_picker.set_font(face.name)
+        except FontError as exc:
+            notes.append(f"{exc} Keeping the current font.")
+        for spin, value, label in (
+            (self.size_spin, recipe.size, "Size"),
+            (self.padding_spin, recipe.padding, "Padding"),
+        ):
+            spin.setValue(value)
+            if spin.value() != value:
+                notes.append(f"{label} {value} px is out of range. Using {spin.value()} px.")
+
+        self._supersample = recipe.supersample
+        self._last_export = self._recipe_output = recipe.output
+        self._recipe_path = resolved
+        self.recent_dirs.set(RECIPE_DIR, resolved.parent)
+        self.refresh_preview()
+        self.statusBar().showMessage(f"Opened recipe {resolved.name}", 3000)
+        if notes:
+            QMessageBox.warning(self, "Recipe Opened With Changes", "\n\n".join(notes))
+        return True

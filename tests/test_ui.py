@@ -263,3 +263,69 @@ def test_layer_visibility_and_multi_layer_cli_round_trip(window, tmp_path):
     assert window.refresh_preview()
     assert window.cli_command() is None
     assert not window.copy_command_button.isEnabled()
+
+
+def test_recipe_round_trip_and_cli_match(window, qapp, tmp_path, no_modal_dialogs):
+    from textlogoroator.cli import main
+
+    window.text_edit.setPlainText("Re")
+    window.font_picker.set_font("Orbitron:Black")
+    window.size_spin.setValue(70)
+    window.base_combo.setCurrentIndex(window.base_combo.findData("surface"))
+    window.background_combo.setCurrentIndex(window.background_combo.findData("text"))
+    window.add_layer("lines-stretch", "accent")
+    window.current_param_form().editors["span"].setCurrentText("letter")
+    window.add_layer("lines", "background")
+    window._layers[0].visible = False
+    out = window.export_png(tmp_path / "gui.png")
+    recipe = window.save_recipe(tmp_path / "r.recipe.json")
+    with Image.open(out) as image:
+        expected = image.tobytes()
+
+    other = MainWindow(settings_path=tmp_path / "s2.json")  # starts on the sample theme
+    try:
+        assert other.open_recipe(recipe)
+        assert other.current_spec() == window.current_spec()
+        assert other.paint_set_combo.currentText() == "lines"  # top layer selected
+        assert other.preview.has_image()
+        assert other._recipe_output == out
+        assert other.cli_command() == window.cli_command()
+    finally:
+        other.close()
+        other.deleteLater()
+    assert no_modal_dialogs == []
+
+    out.unlink()
+    assert main(["render", "--recipe", str(recipe)]) == 0
+    with Image.open(out) as image:
+        assert image.tobytes() == expected
+
+
+def test_unexported_recipe_puts_png_beside_recipe(window, tmp_path):
+    from textlogoroator.recipes import load_recipe
+
+    assert load_recipe(window.save_recipe(tmp_path / "r.recipe.json")).output == tmp_path / "logo.png"
+
+
+def test_bad_recipe_changes_nothing(window, tmp_path, theme_file, no_modal_dialogs):
+    before = window.current_spec()
+    assert not window.open_recipe(theme_file)
+    assert no_modal_dialogs and no_modal_dialogs[0].startswith("Open Recipe Failed")
+    assert window.current_spec() == before
+
+
+def test_recipe_with_missing_parts(window, tmp_path, theme_file, no_modal_dialogs):
+    path = window.save_recipe(tmp_path / "r.recipe.json")
+    data = json.loads(path.read_text())
+    data.update(font="Nope:Bold", base_role="gone", supersample=3, size=5000)
+    path.write_text(json.dumps(data))
+    theme_file.unlink()
+    assert window.open_recipe(path)
+    [message] = no_modal_dialogs
+    for part in ("Theme file not found", "'Nope' not found", "no color 'gone'", "Size 5000"):
+        assert part in message
+    assert window.theme_label.text() == "sunset.json (saved colors)"
+    assert window.current_spec().supersample == 3
+    assert window.cli_command() is None  # no theme file for the command to name
+    window.size_spin.setValue(60)
+    assert window.refresh_preview()

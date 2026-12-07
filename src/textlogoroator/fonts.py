@@ -203,12 +203,18 @@ def default_font() -> FontFace:
     return faces[0]
 
 
+def is_font_file(font: str) -> bool:
+    """True if a font argument means a file path rather than ``"Family[:Style]"``."""
+    path = Path(font).expanduser()
+    return path.suffix.lower() in FONT_SUFFIXES or path.is_file()
+
+
 def resolve_font(font: str | None) -> FontFace:
     """Resolve a font argument: ``None`` (default), a font file path, or ``"Family[:Style]"``."""
     if font is None or not font.strip():
         return default_font()
     path = Path(font).expanduser()
-    if path.suffix.lower() in FONT_SUFFIXES or path.is_file():
+    if is_font_file(font):
         if not path.is_file():
             raise FontError(f"Font file not found: {path}")
         faces = read_faces(path)

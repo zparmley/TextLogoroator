@@ -76,10 +76,11 @@ def test_list_commands(capsys):
 def _spec_from_argv(argv):
     """Parse ``render_argv`` output back into the values the CLI would render."""
     from textlogoroator.cli import _paint_params, build_parser
+    from textlogoroator.spec import PaintLayer
 
     parser = build_parser()
     args = parser.parse_args(argv[1:])
-    return args, _paint_params(parser, args)
+    return args, _paint_params(parser, args, PaintLayer())
 
 
 def test_render_argv_omits_defaults(theme_file):

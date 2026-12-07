@@ -18,6 +18,8 @@ uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
     --layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true
 uv run textlogoroator render "tnt" --theme theme.json -o logo.png --base-role text \
     --paint lines-stretch --lines-stretch-angle 0 --lines-stretch-overhang 8 --lines-stretch-cap round
+uv run textlogoroator render "LOGO" --theme theme.json -o logo.png --save-recipe logo.recipe.json
+uv run textlogoroator render --recipe logo.recipe.json             # replay; options override it
 uv run textlogoroator gui       # open the GUI (live preview, export, copy CLI command)
 uv run textlogoroator fonts     # installed system fonts (Family:Style); add a filter, e.g. 'fonts avenir'
 uv run textlogoroator paints    # paint sets and their options
@@ -27,6 +29,11 @@ uv run textlogoroator render --help
 `--theme` takes an ImageThemeExtractor JSON export (RGB or Hex). The
 background uses the `background` color and the paint uses `accent` (or
 `text`). Override either with `--background-role` / `--paint-role`.
+
+A **recipe** is a JSON file with every setting for one logo. Its paths are
+relative to the recipe file, so a folder with a recipe, theme and font can be
+moved or shared. Save and open recipes in the GUI, or with `--save-recipe` and
+`--recipe`. See [Recipes](docs/design.md#recipes).
 
 ## Running Tests
 
