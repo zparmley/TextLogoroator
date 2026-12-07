@@ -12,7 +12,8 @@ mask. Segments are found in a rotated copy of the mask where the stripes run
 horizontally, then drawn as polygons in canvas space.
 
 When ``width`` follows a gradient, stripes taper: ``vary(x, y)`` gives the params
-at each point along a stripe.
+at each point along a stripe. When ``spacing`` follows a gradient, stripes spread
+out across their direction, whatever the gradient's angle is.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ _MASK_THRESHOLD = 128  # anti-aliased mask pixels at or above this count as lett
 @dataclass(frozen=True)
 class LinesParams:
     spacing: float = field(
-        default=10.0, metadata={"unit": "px", "min": 1.0, "help": "Distance between line centers"}
+        default=10.0, metadata={"unit": "px", "min": 1.0, "gradient": True, "help": "Distance between line centers"}
     )
     width: float = field(default=3.0, metadata={"unit": "px", "min": 0.0, "gradient": True, "help": "Line thickness"})
     angle: float = field(
@@ -95,6 +96,7 @@ def line_segments(
     offset: tuple[int, int] = (0, 0),
     canvas: tuple[int, int] | None = None,
     width_at: WidthAt | None = None,
+    stripes: list[float] | None = None,
 ) -> list[Segment]:
     """Segments where each stripe's band touches the mask, before overhang and caps.
 
@@ -103,6 +105,7 @@ def line_segments(
     one segment, from its first to its last touch. A cropped ``mask`` needs its
     ``offset`` on the ``canvas``, so that stripes line up between letters.
     With ``width_at``, stripes taper, and ``params.width`` is the largest thickness.
+    ``stripes`` gives the ``t`` of each stripe; by default they are evenly spaced.
     """
     w, h = mask.size
     cx, cy = w / 2, h / 2
@@ -120,10 +123,11 @@ def line_segments(
     rotated = binary.transform((side, side), Image.Transform.AFFINE, affine, Image.Resampling.NEAREST)
 
     segments: list[Segment] = []
-    first = math.floor((dt - half) / params.spacing)
-    last = math.ceil((dt + half) / params.spacing)
-    for k in range(first, last + 1):
-        t = k * params.spacing
+    if stripes is None:
+        first = math.floor((dt - half) / params.spacing)
+        last = math.ceil((dt + half) / params.spacing)
+        stripes = [k * params.spacing for k in range(first, last + 1)]
+    for t in stripes:
         row_t = half + t - dt
         top = max(0, math.floor(row_t - half_width))
         bottom = min(side, max(top + 1, math.ceil(row_t + half_width)))
@@ -199,6 +203,18 @@ def segment_polygons(
     return polygon, circles
 
 
+def _spread(spacing_at: Callable[[float], float], limit: float) -> list[float]:
+    """Stripe positions from ``-limit`` to ``limit``, out from 0, with a spacing that varies."""
+    stripes = [0.0]
+    for sign in (1, -1):
+        t = 0.0
+        while abs(t) < limit:
+            # The spacing halfway to the next stripe.
+            t += sign * spacing_at(t + sign * spacing_at(t) / 2)
+            stripes.append(t)
+    return sorted(stripes)
+
+
 def visible_parts(segment: Segment, overhang: float, width_at: WidthAt) -> list[Segment]:
     """Split a tapered segment, after overhang, where it is too thin to draw."""
     t, s0, s1 = segment
@@ -235,9 +251,9 @@ class Lines:
         draw = ImageDraw.Draw(layer)
         fill = (*colors.paint, 255)
         width_at = None
-        if vary is not None:
-            u, v = rotated_basis(params.angle)
-            cx, cy = size[0] / 2, size[1] / 2
+        u, v = rotated_basis(params.angle)
+        cx, cy = size[0] / 2, size[1] / 2
+        if vary is not None and vary.ends[0].width != vary.ends[1].width:
 
             def width_at(s: float, t: float) -> float:
                 return vary(cx + s * u[0] + t * v[0], cy + s * u[1] + t * v[1]).width
@@ -246,15 +262,21 @@ class Lines:
             params = dataclasses.replace(params, width=widest)
         if params.width < _MIN_WIDTH / 2:
             return layer
+        limit = math.hypot(*size) / 2 + params.width
+        if vary is not None and vary.ends[0].spacing != vary.ends[1].spacing:
+            at = vary.across(v, (cx, cy))
+            stripes = _spread(lambda t: at(t).spacing, limit)
+        else:
+            n = math.ceil(limit / params.spacing) + 1
+            stripes = [k * params.spacing for k in range(-n, n + 1)]
         if self.needs_clip(params) and width_at is None:
-            self._paint_stripes(draw, size, params, fill)
+            self._paint_stripes(draw, size, params, stripes, fill)
             return layer
         if self.needs_clip(params):
             half = math.hypot(*size) / 2
-            n = math.ceil((half + params.width) / params.spacing)
-            segments = [(k * params.spacing, -half, half) for k in range(-n, n + 1)]
+            segments = [(t, -half, half) for t in stripes]
         else:
-            segments = self._segments(size, mask, params, letters, width_at)
+            segments = self._segments(size, mask, params, letters, width_at, stripes)
         if width_at is not None:
             segments = [part for segment in segments for part in visible_parts(segment, params.overhang, width_at)]
             params = dataclasses.replace(params, overhang=0.0)
@@ -273,19 +295,21 @@ class Lines:
         params: LinesParams,
         letters: Letters | None,
         width_at: WidthAt | None,
+        stripes: list[float],
     ) -> list[Segment]:
-        return line_segments(mask, params, self.stretch, width_at=width_at)
+        return line_segments(mask, params, self.stretch, width_at=width_at, stripes=stripes)
 
     @staticmethod
-    def _paint_stripes(draw: ImageDraw.ImageDraw, size: tuple[int, int], params: LinesParams, fill) -> None:
+    def _paint_stripes(
+        draw: ImageDraw.ImageDraw, size: tuple[int, int], params: LinesParams, stripes: list[float], fill
+    ) -> None:
         w, h = size
         width = max(1, round(params.width))
         cx, cy = w / 2, h / 2
         half = math.hypot(w, h) / 2 + params.width
-        n = math.ceil(half / params.spacing) + 1
         u, v = rotated_basis(params.angle)  # u: along the line, v: across lines
-        for k in range(-n, n + 1):
-            ox, oy = cx + k * params.spacing * v[0], cy + k * params.spacing * v[1]
+        for t in stripes:
+            ox, oy = cx + t * v[0], cy + t * v[1]
             draw.line(
                 (ox - half * u[0], oy - half * u[1], ox + half * u[0], oy + half * u[1]),
                 fill=fill,
@@ -305,15 +329,16 @@ class LinesStretch(Lines):
         params: LinesStretchParams,
         letters: Letters | None,
         width_at: WidthAt | None,
+        stripes: list[float],
     ) -> list[Segment]:
         if params.span == "text":
-            return super()._segments(size, mask, params, letters, width_at)
+            return super()._segments(size, mask, params, letters, width_at, stripes)
         if letters is None:
             raise ValueError("span='letter' needs letter masks")
         return [
             segment
             for letter in letters()
-            for segment in line_segments(letter.mask, params, True, letter.offset, size, width_at)
+            for segment in line_segments(letter.mask, params, True, letter.offset, size, width_at, stripes)
         ]
 
 

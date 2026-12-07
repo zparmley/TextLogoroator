@@ -17,8 +17,8 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
-opacity, size, rotation and line width across the text. Repo is green:
-`uv run pytest` passes (386 passed, 0 failed).
+opacity, size, rotation, spacing and line width across the text. Repo is green:
+`uv run pytest` passes (429 passed, 0 failed).
 
 ### Living Docs
 
@@ -27,7 +27,7 @@ opacity, size, rotation and line width across the text. Repo is green:
   compositing, theme JSON format, role mapping, paint sets, fonts, recipes, CLI, GUI,
   package layout, testing.
 - [docs/plans/gradients.md](docs/plans/gradients.md) — Plan for layer gradients:
-  design, stages, and ideas saved for later.
+  design and stages (done).
 
 ### Active Open Questions
 
@@ -39,8 +39,8 @@ opacity, size, rotation and line width across the text. Repo is green:
 
 ### Next Steps
 
-- Try the gradient controls by hand on macOS. Then choose the next idea from
-  **Saved for Later** in [docs/plans/gradients.md](docs/plans/gradients.md).
+- Try the gradient controls and preview handles by hand on macOS. The plan in
+  [docs/plans/gradients.md](docs/plans/gradients.md) is done.
 - Click through the GUI manually on macOS: font picker (type-to-search
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
   offset, opacity, toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
@@ -1160,3 +1160,51 @@ The user chose this from **Saved for Later** in
 - `src/textlogoroator/render.py` — `fade_box`. `gradient.py` — `Gradient.moved`.
 - `tests/test_gradient_handles.py` — New. `tests/test_ui.py` — Preview drag tests.
 - `docs/design.md`, `docs/plans/gradients.md` — Preview handles.
+
+## 2026-12-07.10 Spacing fades
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: paints, rendering, gui, docs
+
+### Summary
+
+`spacing` can now follow the layer gradient in all paint sets: marks thin out, and
+lines spread apart. This was the last idea in **Saved for Later**, so the plan in
+[docs/plans/gradients.md](docs/plans/gradients.md) is done.
+
+### Outcomes
+
+- Spacing fades work in the GUI (ramp button beside **Spacing**), the CLI
+  (`spacing=8..24` in `--layer`) and recipes.
+- Renders without a gradient are byte-identical before and after.
+- Verification: `uv run pytest` passes (429 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-072**: Marks thin out on a fixed grid, in the order of a Bayer matrix — Rows
+  and columns still line up, and double the spacing gives exactly a grid of double
+  the spacing. (Rejected: random thinning, and a stretched grid)
+- **D-073**: Lines always spread across their own direction; the gradient's angle
+  only chooses which way — A fade along the lines cannot change their spacing, so
+  the setting would seem broken.
+- **D-074**: In the GUI, To spacing starts at double the current spacing — The
+  result is an even grid, and closer marks would overlap.
+
+### Findings
+
+- When To is closer than From, the From end is a thinned version of the closer
+  grid, so it looks different from a plain grid with that spacing.
+
+### Next Steps
+
+- Try the gradient controls and preview handles by hand on macOS.
+
+### Changelog
+
+- `src/textlogoroator/paints/_grid.py` — `mark_points` replaces `grid_points`.
+- `src/textlogoroator/paints/lines.py` — `_spread`; `stripes`.
+- `src/textlogoroator/gradient.py` — `GradientField.across`, `Vary.across`.
+- `src/textlogoroator/paints/dots.py`, `marks.py`,
+  `ui/widgets/param_form.py` — Spacing fades.
+- `tests/test_spacing_fade.py` — New.
+- `docs/plans/gradients.md` — Spacing; status done.

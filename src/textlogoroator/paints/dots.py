@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from PIL import Image, ImageDraw
 
 from textlogoroator.paints import Letters, register
-from textlogoroator.paints._grid import grid_points
+from textlogoroator.paints._grid import mark_points
 from textlogoroator.themes import PaintColors
+
+if TYPE_CHECKING:
+    from textlogoroator.gradient import Vary
 
 
 @dataclass(frozen=True)
 class DotsParams:
     spacing: float = field(
-        default=12.0, metadata={"unit": "px", "min": 1.0, "help": "Distance between dot centers"}
+        default=12.0, metadata={"unit": "px", "min": 1.0, "gradient": True, "help": "Distance between dot centers"}
     )
     radius: float = field(default=4.0, metadata={"unit": "px", "min": 0.0, "gradient": True, "help": "Dot radius"})
     angle: float = field(
@@ -47,26 +50,22 @@ class Dots:
         colors: PaintColors,
         params: DotsParams,
         letters: Letters | None = None,
-        vary: Callable[[float, float], DotsParams] | None = None,
+        vary: Vary | None = None,
     ) -> Image.Image:
         w, h = size
         layer = Image.new("RGBA", size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
         fill = (*colors.paint, 255)
-        r = params.radius
         check_center = params.placement == "center"
         px = mask.load()
-        for x, y in grid_points(size, params.spacing, params.angle, params.stagger):
-            if vary is not None:
-                r = vary(x, y).radius
-            if r < 0.25:
+
+        def wanted(x: float, y: float) -> bool:
+            return not check_center or (0 <= x < w and 0 <= y < h and px[int(x), int(y)] >= 128)
+
+        for x, y, at in mark_points(size, params, vary, wanted):
+            r = at.radius
+            if r < 0.25 or x < -r or y < -r or x > w + r or y > h + r:
                 continue
-            if x < -r or y < -r or x > w + r or y > h + r:
-                continue
-            if check_center:
-                ix, iy = int(x), int(y)
-                if not (0 <= ix < w and 0 <= iy < h) or px[ix, iy] < 128:
-                    continue
             draw.ellipse((x - r, y - r, x + r, y + r), fill=fill)
         return layer
 

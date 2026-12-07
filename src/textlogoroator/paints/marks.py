@@ -8,18 +8,20 @@ pastes the stamp at every grid point.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw
 
 from textlogoroator.fonts import load_font
 from textlogoroator.paints import Letters, PaintError, register
-from textlogoroator.paints._grid import grid_points
+from textlogoroator.paints._grid import mark_points
 from textlogoroator.paints.lines import CAPS, LinesParams, segment_polygons
 from textlogoroator.themes import PaintColors
+
+if TYPE_CHECKING:
+    from textlogoroator.gradient import Vary
 
 
 def _px(default: float, help: str, minimum: float = 0.5, **metadata: Any) -> Any:
@@ -43,7 +45,7 @@ def _cap() -> Any:
 
 @dataclass(frozen=True)
 class MarkParams:
-    spacing: float = _px(14.0, "Distance between mark centers", 1.0)
+    spacing: float = _px(14.0, "Distance between mark centers", 1.0, gradient=True)
     size: float = _size(10.0, "Mark size")
     rotation: float = _deg(0.0, "Rotation of each mark", gradient=True)
     angle: float = _deg(0.0, "Grid rotation")
@@ -78,17 +80,18 @@ class _Marks:
         colors: PaintColors,
         params: MarkParams,
         letters: Letters | None = None,
-        vary: Callable[[float, float], Any] | None = None,
+        vary: Vary | None = None,
     ) -> Image.Image:
         w, h = size
         stamp_for = cache(self.stamp)
         check_center = params.placement == "center"
         px = mask.load()
         alpha = Image.new("L", size, 0)
-        for x, y in grid_points(size, params.spacing, params.angle, params.stagger):
-            if check_center and (not (0 <= x < w and 0 <= y < h) or px[int(x), int(y)] < 128):
-                continue
-            at = params if vary is None else vary(x, y)
+
+        def wanted(x: float, y: float) -> bool:
+            return not check_center or (0 <= x < w and 0 <= y < h and px[int(x), int(y)] >= 128)
+
+        for x, y, at in mark_points(size, params, vary, wanted):
             if at.size < 0.5:
                 continue
             try:
@@ -147,7 +150,7 @@ class Crosses(_Marks):
 
 @dataclass(frozen=True)
 class HashesParams(MarkParams):
-    spacing: float = _px(18.0, "Distance between mark centers", 1.0)
+    spacing: float = _px(18.0, "Distance between mark centers", 1.0, gradient=True)
     size: float = _size(14.0, "Length of each line")
     width: float = _px(1.5, "Line thickness", scales_with="size")
     gap: float = _px(5.0, "Distance between parallel lines", scales_with="size")

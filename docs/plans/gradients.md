@@ -1,6 +1,6 @@
 # Plan: Layer Gradients
 
-Status: done, except [Saved for Later](#saved-for-later).
+Status: done.
 
 ## Goal
 
@@ -23,6 +23,7 @@ To get two different fades, duplicate the layer.
 | Setting | Paint sets |
 |---|---|
 | `opacity` | All |
+| `spacing` | All |
 | Color (theme color to theme color) | All |
 | `radius` | `dots` |
 | `width` | `lines`, `lines-stretch` |
@@ -56,6 +57,13 @@ To get two different fades, duplicate the layer.
   `hashes` shrink with the mark. The largest mark has the set width.
 - **Color**: colors blend in OKLCH. The hue turns the short way around the color
   wheel, so the middle stays vivid, and can show hues that are not in the theme.
+- **Spacing of marks**: the grid has the closest spacing, and marks are left out
+  where it must be wider. The rest stay in rows and columns: at double the
+  spacing, every second row and column is left. A fixed dither pattern (Bayer)
+  chooses the marks, so renders repeat exactly.
+- **Spacing of lines**: lines always spread out across their own direction,
+  whatever the gradient's angle is. The angle only chooses which way. `span` has no
+  effect on them.
 - **Tapered lines**: when `width` fades, each stripe tapers. Caps and the letters
   that a stripe touches depend on its thickness at that point.
 - **Offset**: the gradient moves with the layer, so a duplicated drop shadow
@@ -113,13 +121,8 @@ The gradient is saved with its layer.
 6. **Per-letter gradients**, where the fade restarts on each letter. (Done.)
 7. **Handles on the preview**, to drag the gradient directly on the logo. (Done.
    They show while the mouse is over the preview.)
+8. **Spacing**. (Done.) Marks thin out; lines spread apart.
 
 ## Saved for Later
 
-- **Spacing**. When spacing changes across a grid, rows and columns no longer
-  line up. The user chose to start with size instead (the halftone look:
-  even spacing, marks that grow or shrink). Two approaches remain:
-  - **Thin out**: drop more and more marks along the fade, for a dissolving
-    look.
-  - **Stretch**: rows or lines move farther apart along the fade. This suits
-    lines, but the fade must run across them.
+Nothing is left from the original list.

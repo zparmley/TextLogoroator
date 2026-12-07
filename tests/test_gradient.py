@@ -97,8 +97,8 @@ def test_layer_spec_round_trip(palette):
 
 
 @pytest.mark.parametrize("text, message", [
-    ("dots:spacing=5..9", "cannot follow a gradient"),
-    ("lines:spacing=5..9", "cannot follow a gradient"),
+    ("dots:angle=5..9", "cannot follow a gradient"),
+    ("lines:overhang=5..9", "cannot follow a gradient"),
     ("dots:radius=5..x", "expected FROM..TO"),
     ("dots:radius=x..5", "expected number"),
     ("dots:radius=5..-1", "must be from 0"),

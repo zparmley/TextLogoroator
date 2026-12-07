@@ -34,6 +34,10 @@ def _halved(value: float) -> float:
     return value / 2
 
 
+def _doubled(value: float) -> float:
+    return value * 2
+
+
 def _turned(value: float) -> float:
     return value + 90 if value <= 270 else value - 90
 
@@ -92,7 +96,7 @@ class ParamForm(QWidget):
             row = editor
             self._connect_editor(editor)
             if f.metadata.get("gradient"):
-                initial = _turned if f.metadata.get("unit") == "deg" else _halved
+                initial = _turned if f.metadata.get("unit") == "deg" else _doubled if f.name == "spacing" else _halved
                 row = self.ramp_rows[f.name] = RampRow(editor, self._make_editor(f), initial)
                 row.changed.connect(self.rampsChanged)
             layout.addRow(_label(f.name), row)

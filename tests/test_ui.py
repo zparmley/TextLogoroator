@@ -703,3 +703,9 @@ def test_preview_handles_follow_the_selected_layer(window):
     assert preview.handles() is not None
     window.opacity_ramp.toggle.click()
     assert preview.handles() is None
+
+
+def test_spacing_fade_starts_doubled(window):
+    window.current_param_form().ramp_rows["spacing"].toggle.click()
+    assert window.current_spec().layers[0].gradient.to == {"spacing": 24}
+    assert window.refresh_preview()

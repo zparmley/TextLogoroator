@@ -110,6 +110,9 @@ class Vary:
 
     at: Callable[[float, float], Any]
     ends: tuple[Any, Any]  # params at From and To
+    # across(v, origin)(t): params at distance t from ``origin`` along the unit vector ``v``, for a
+    # fade that runs along ``v`` whatever the gradient's angle is.
+    across: Callable[[tuple[float, float], tuple[float, float]], Callable[[float], Any]]
 
     def __call__(self, x: float, y: float) -> Any:
         return self.at(x, y)
@@ -120,6 +123,7 @@ class GradientField:
 
     def __init__(self, gradient: Gradient, box: tuple[int, int, int, int]) -> None:
         self.gradient = gradient
+        self.box = box
         self.u = rotated_basis(gradient.angle)[0]
         self.low, self.high = self._extent(box)
         left, top, right, bottom = box
@@ -141,6 +145,26 @@ class GradientField:
             fraction = math.hypot(x - self.cx, y - self.cy) / self.radius
             return self.gradient.position(1 - fraction if self.gradient.shape == "radial-in" else fraction)
         return self._progress(x * self.u[0] + y * self.u[1])
+
+    def across(self, v: tuple[float, float], origin: tuple[float, float]) -> Callable[[float], float]:
+        """Progress at distance ``t`` from ``origin`` along ``v``, for a fade that runs along ``v``.
+
+        A linear fade runs whichever way along ``v`` is nearer to its angle.
+        """
+        g = self.gradient
+        left, top, right, bottom = self.box
+        ts = [(x - origin[0]) * v[0] + (y - origin[1]) * v[1] for x in (left, right) for y in (top, bottom)]
+        low, high = min(ts), max(ts)
+        if g.radial:
+            cx = left + (right - left) * g.center_x / 100
+            cy = top + (bottom - top) * g.center_y / 100
+            center = (cx - origin[0]) * v[0] + (cy - origin[1]) * v[1]
+            reach = max(high - center, center - low) or 1
+            inward = g.shape == "radial-in"
+            return lambda t: g.position(1 - abs(t - center) / reach if inward else abs(t - center) / reach)
+        u = rotated_basis(g.angle)[0]
+        flip = u[0] * v[0] + u[1] * v[1] < -1e-9
+        return lambda t: g.position(((high - t) if flip else (t - low)) / ((high - low) or 1))
 
     def alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
         """``"L"`` mask that fades from ``start`` to ``end`` percent."""
@@ -190,7 +214,14 @@ class GradientField:
                     changes[f.name] = getattr(params, f.name) * changes[source] / largest
             return dataclasses.replace(params, **changes)
 
-        return Vary(lambda x, y: at_level(round(self.at(x, y) * (_LEVELS - 1))), (at_level(0), at_level(_LEVELS - 1)))
+        def at_progress(progress: float) -> Any:
+            return at_level(round(progress * (_LEVELS - 1)))
+
+        def across(v: tuple[float, float], origin: tuple[float, float]) -> Callable[[float], Any]:
+            progress = self.across(v, origin)
+            return lambda t: at_progress(progress(t))
+
+        return Vary(lambda x, y: at_progress(self.at(x, y)), (at_level(0), at_level(_LEVELS - 1)), across)
 
 
 class LetterField(GradientField):
@@ -201,6 +232,8 @@ class LetterField(GradientField):
         self.size = size
         self.boxes = [(x, y, x + m.width, y + m.height) for m, (x, y) in letters]
         self.fields = [GradientField(gradient, box) for box in self.boxes]
+        lefts, tops, rights, bottoms = zip(*self.boxes)
+        self.box = (min(lefts), min(tops), max(rights), max(bottoms))  # for ``across``, which spans the text
         # 1 + the index of the letter at each pixel. Boxes alone can overlap (italics, kerning).
         labels = Image.new("I", size, 0)
         for i, (mask, offset) in enumerate(letters):
