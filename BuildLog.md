@@ -14,10 +14,10 @@ CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
 and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 `lines` and `lines-stretch` paint sets
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
-offset for each layer, using installed system fonts
+offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Repo is green:
-`uv run pytest` passes (188 passed, 0 failed).
+`uv run pytest` passes (201 passed, 0 failed).
 
 ### Living Docs
 
@@ -38,7 +38,7 @@ restore a complete logo in the CLI and GUI. Repo is green:
 
 - Click through the GUI manually on macOS: font picker (type-to-search
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
-  offset, toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
+  offset, opacity, toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
   **Open Recipe…**, **Save Recipe…**),
   clipboard, and resizing.
 - Try `lines-stretch`, `span`, `overhang` and `cap` in the GUI on real logos. Check
@@ -46,7 +46,7 @@ restore a complete logo in the CLI and GUI. Repo is green:
   not, consider measuring it straight out from the letter edge (D-033).
 - Try the mark paint sets (`crosses`, `hashes`, `stars`, `glyphs`) on real
   logos and adjust their default sizes.
-- Decide whether layers need per-layer opacity or additional paint sets.
+- Decide whether to add more paint sets.
 - Measure preview speed with multiple layers at large font sizes; move preview
   rendering to a worker thread only if the GUI lags.
 
@@ -760,3 +760,32 @@ Added four paint sets that repeat a mark on a grid, like `dots`: `crosses`
   glyph font in a recipe falls back to the text font.
 - `tests/test_marks.py` — New. `tests/test_ui.py` — Glyph editor test.
 - `docs/design.md`, `README.md` — Mark paint sets.
+
+## 2026-12-07.1 Layer opacity
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, cli, gui, recipes, docs
+
+### Summary
+
+Each layer has an opacity from 0 to 100 percent. The default is 100.
+
+### Outcomes
+
+- Opacity works in the GUI (**Opacity**), in the CLI (`--opacity`, and
+  `opacity=` in `--layer`), and in recipes. Older recipes still load.
+- Verification: `uv run pytest` passes (201 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-051**: The setting is `opacity`, not `transparency` (the user offered
+  both names) — It is the usual name, and `transparent` already means the
+  background.
+
+### Changelog
+
+- `src/textlogoroator/spec.py` — `PaintLayer.opacity`.
+- `src/textlogoroator/render.py`, `recipes.py`, `cli.py`,
+  `ui/main_window.py` — Opacity support.
+- `tests/test_opacity.py` — New. `tests/test_ui.py` — Opacity test.
+- `docs/design.md` — Opacity.

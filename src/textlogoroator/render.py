@@ -100,6 +100,8 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         validate_params(paint_set, params)
         if not (math.isfinite(layer.offset_x) and math.isfinite(layer.offset_y)):
             raise RenderError("Layer offsets must be finite numbers")
+        if not 0 <= layer.opacity <= 100:
+            raise RenderError(f"Layer opacity must be from 0 to 100, got {layer.opacity:g}")
         layer_colors = resolve_colors(spec.palette, spec.background_role, layer.role, spec.base_role)
         if layer.visible:
             resolved_layers.append((layer, paint_set, params, layer_colors))
@@ -126,6 +128,9 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss), letters)
         if paint_set.needs_clip(params):
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
+        if layer.opacity < 100:
+            factor = layer.opacity / 100
+            painted.putalpha(painted.getchannel("A").point(lambda a, k=factor: round(a * k)))
         shift = (round(layer.offset_x * ss), round(layer.offset_y * ss))
         if shift != (0, 0):
             # After clipping, so the letter shapes move with the pattern.

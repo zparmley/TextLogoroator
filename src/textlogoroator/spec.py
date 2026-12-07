@@ -25,6 +25,7 @@ class PaintLayer:
     # Moves the whole painted layer, in output pixels (positive: right, down).
     offset_x: float = 0.0
     offset_y: float = 0.0
+    opacity: float = 100.0  # percent
 
 
 @dataclass(frozen=True)

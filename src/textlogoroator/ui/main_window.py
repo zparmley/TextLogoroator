@@ -127,6 +127,7 @@ class _LayerState:
     visible: bool = True
     offset_x: float = 0.0
     offset_y: float = 0.0
+    opacity: float = 100.0
     params_by_paint: dict[str, Any] = field(
         default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
     )
@@ -139,6 +140,7 @@ class _LayerState:
             visible=layer.visible,
             offset_x=layer.offset_x,
             offset_y=layer.offset_y,
+            opacity=layer.opacity,
         )
         if layer.params is not None:
             state.params_by_paint[layer.paint] = layer.params
@@ -152,6 +154,7 @@ class _LayerState:
             visible=self.visible,
             offset_x=self.offset_x,
             offset_y=self.offset_y,
+            opacity=self.opacity,
         )
 
     def clone(self) -> _LayerState:
@@ -161,6 +164,7 @@ class _LayerState:
             visible=self.visible,
             offset_x=self.offset_x,
             offset_y=self.offset_y,
+            opacity=self.opacity,
             params_by_paint=dict(self.params_by_paint),
         )
 
@@ -378,10 +382,19 @@ class MainWindow(QMainWindow):
             spin.setSuffix(" px")
             spin.setToolTip(tip)
             spin.setKeyboardTracking(False)
-            spin.valueChanged.connect(lambda value, name=name: self._on_layer_offset_changed(name, value))
+            spin.valueChanged.connect(lambda value, name=name: self._on_layer_number_changed(name, value))
             self.offset_spins[name] = spin
             offset_row.addWidget(spin, stretch=1)
         editor_form.addRow("Offset", offset_row)
+
+        self.opacity_spin = QSpinBox()
+        self.opacity_spin.setRange(0, 100)
+        self.opacity_spin.setSingleStep(5)
+        self.opacity_spin.setSuffix(" %")
+        self.opacity_spin.setToolTip("Layer opacity: 100 % is solid, 0 % is invisible")
+        self.opacity_spin.setKeyboardTracking(False)
+        self.opacity_spin.valueChanged.connect(lambda value: self._on_layer_number_changed("opacity", float(value)))
+        editor_form.addRow("Opacity", self.opacity_spin)
         layout.addLayout(editor_form)
 
         layout.addWidget(self.param_stack)
@@ -593,6 +606,7 @@ class MainWindow(QMainWindow):
 
             for name, spin in self.offset_spins.items():
                 spin.setValue(getattr(layer, name))
+            self.opacity_spin.setValue(round(layer.opacity))
 
             self.paint_role_combo.blockSignals(True)
             if layer.role is not None:
@@ -720,7 +734,7 @@ class MainWindow(QMainWindow):
         self._update_layer_item(self._selected_layer)
         self.schedule_render()
 
-    def _on_layer_offset_changed(self, name: str, value: float) -> None:
+    def _on_layer_number_changed(self, name: str, value: float) -> None:
         if self._syncing_layer_ui:
             return
         setattr(self._current_layer(), name, value)

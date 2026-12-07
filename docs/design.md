@@ -38,9 +38,10 @@ theme JSON ──► Palette ──► resolve roles ──► background / base
    Do all drawing at `supersample` × the output size (default `4`), then
    downscale the final image with `Image.LANCZOS` for anti-aliased edges.
 2. **Paint layers**: Each `PaintLayer` specifies a paint set, its `Params`, a
-   theme color role, a `visible` flag, and an `offset_x`/`offset_y` in output
+   theme color role, a `visible` flag, an `offset_x`/`offset_y` in output
    pixels (positive: right, down) that moves the whole painted layer after
-   clipping (for example, for a drop shadow). For each visible layer, the paint
+   clipping (for example, for a drop shadow), and an `opacity` (0 to 100
+   percent). For each visible layer, the paint
    set draws a full-canvas pattern and the renderer clips it to the mask
    (multiplies the pattern alpha by the mask), unless the paint set's own
    placement already respects the mask (see `dots` `placement=center`).
@@ -288,7 +289,7 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   "supersample": 4,
   "layers": [
     {"paint": "lines-stretch", "role": "accent", "visible": true,
-     "offset_x": 0.0, "offset_y": 0.0,
+     "offset_x": 0.0, "offset_y": 0.0, "opacity": 100.0,
      "params": {"angle": 0.0, "span": "letter"}}
   ],
   "output": "tnt.png"
@@ -339,6 +340,8 @@ textlogoroator paints       # list paint sets and their params
 - In `--layer` values, write a comma as `\,` and a backslash as `\\`.
 - `--offset-x PX`, `--offset-y PX`: Move the paint layer. In `--layer`, use
   `offset_x=` and `offset_y=`.
+- `--opacity N`: Paint layer opacity, 0 to 100 percent. In `--layer`, use
+  `opacity=`.
 - `--layer SPEC`: Repeatable paint layer (`PAINT[:key=value,...]`, for example
   `--layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true`),
   composited bottom to top. Cannot be combined with `--paint`, `--paint-role`,
@@ -349,7 +352,7 @@ textlogoroator paints       # list paint sets and their params
 - `--recipe FILE`: Replay a [recipe](#recipes). `TEXT`, `--theme` and `-o` are
   then optional, and every option that is passed overrides the recipe:
   - `--theme` drops the recipe's theme name and saved colors.
-  - `--paint`, `--paint-role`, `--offset-x/-y` and `--<paint>-*` change the layer of a
+  - `--paint`, `--paint-role`, `--offset-x/-y`, `--opacity` and `--<paint>-*` change the layer of a
     single-layer recipe. They are rejected for a recipe with several layers.
   - `--layer` replaces all layers.
 - `--save-recipe FILE`: After rendering, save the settings as a recipe.
@@ -381,7 +384,7 @@ and exit with code 1.
     icon to hide or show it, a color swatch, and a paint/role label; hidden
     layers are dimmed), **Add / Dup / Remove / Up /
     Down** buttons, and the selected-layer editor: paint-set combo, **Reset**,
-    per-layer **Color** role combo, X/Y **Offset**, and the parameter form
+    per-layer **Color** role combo, X/Y **Offset**, **Opacity**, and the parameter form
     (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
     Adding a layer picks an unused paint set and the next distinct theme role
     (`themes.next_layer_role`).

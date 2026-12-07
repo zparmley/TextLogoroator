@@ -136,6 +136,7 @@ def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     data["visible"] = layer.visible
     data["offset_x"] = layer.offset_x
     data["offset_y"] = layer.offset_y
+    data["opacity"] = layer.opacity
     data["params"] = {f.name: getattr(params, f.name) for f in param_fields(paint_set)}
     for f in font_fields(paint_set):  # as for the logo's font: a path goes in "<name>_file"
         if is_font_file(getattr(params, f.name)):
@@ -240,6 +241,9 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
         validate_params(paint_set, params)
     except PaintError as exc:
         raise RecipeError(f"Recipe {label!r}: {exc}") from exc
+    opacity = _get(data, "opacity", float, 100.0, prefix)
+    if not 0 <= opacity <= 100:
+        raise RecipeError(f"Recipe {prefix + 'opacity'!r} must be from 0 to 100, got {opacity:g}")
     return PaintLayer(
         paint=name,
         params=params,
@@ -247,6 +251,7 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
         visible=_get(data, "visible", bool, True, prefix),
         offset_x=_get(data, "offset_x", float, 0.0, prefix),
         offset_y=_get(data, "offset_y", float, 0.0, prefix),
+        opacity=opacity,
     )
 
 

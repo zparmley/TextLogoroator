@@ -416,3 +416,18 @@ def test_glyphs_editor(window, tmp_path, no_modal_dialogs, fixture_fonts):
     assert window.current_spec().layers[1].params.font == str(font)
     editors["char"].setText("")
     assert not window.refresh_preview()
+
+
+def test_layer_opacity(window, tmp_path):
+    window.duplicate_layer()
+    window.opacity_spin.setValue(35)
+    assert [layer.opacity for layer in window.current_spec().layers] == [100, 35]
+    window.layer_list.setCurrentRow(1)
+    assert window.opacity_spin.value() == 100
+    window.layer_list.setCurrentRow(0)
+    assert window.opacity_spin.value() == 35
+    window.duplicate_layer()
+    before = window.current_spec().layers
+    assert [layer.opacity for layer in before] == [100, 35, 35]
+    assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
+    assert window.current_spec().layers == before
