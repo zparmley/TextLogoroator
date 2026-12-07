@@ -16,9 +16,9 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
-restore a complete logo in the CLI and GUI. Layer gradients fade opacity,
-size, rotation and line width across the text. Repo is green:
-`uv run pytest` passes (255 passed, 0 failed).
+restore a complete logo in the CLI and GUI. Layer gradients fade color,
+opacity, size, rotation and line width across the text. Repo is green:
+`uv run pytest` passes (267 passed, 0 failed).
 
 ### Living Docs
 
@@ -931,3 +931,50 @@ stripes taper. This was the first idea in **Saved for Later** in
   `segment_polygons`; `Lines.paint` takes `vary`.
 - `tests/test_gradient.py` — Taper tests.
 - `docs/plans/gradients.md` — Tapered lines.
+
+## 2026-12-07.5 Color fades
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, cli, gui, recipes, docs
+
+### Summary
+
+A layer's color can now fade from one theme color to another along the layer
+gradient. The user chose this from **Saved for Later** in
+[docs/plans/gradients.md](docs/plans/gradients.md).
+
+### Outcomes
+
+- Color fades work for all paint sets in the GUI (ramp button beside **Color**),
+  the CLI (`role=accent..text` in `--layer`) and recipes (`to_role`).
+- The gradient bar shows the two colors, and the layer list shows
+  `dots (accent → text)`.
+- Renders without a gradient are byte-identical before and after.
+- Verification: `uv run pytest` passes (267 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-062**: Colors blend in plain sRGB — It is the simplest method and matches
+  the gradient bar.
+- **D-063**: When a new theme does not have the To color, the GUI picks another
+  theme color — The fade stays on, as layers keep a color (see `_apply_palette`).
+
+### Findings
+
+- Opposite colors (for example, orange to teal) pass through a dull gray-brown
+  in the middle. Blending in OKLab would keep more color.
+
+### Next Steps
+
+- Try the gradient controls by hand on macOS. Then choose the next idea from
+  **Saved for Later** in the plan.
+
+### Changelog
+
+- `src/textlogoroator/gradient.py` — `Gradient.to_role`, `Gradient.active`,
+  `GradientField.colors`.
+- `src/textlogoroator/render.py`, `recipes.py`, `cli.py` — Color fades.
+- `src/textlogoroator/ui/widgets/gradient_editor.py` — `ColorRampRow`; bar
+  colors. `ui/main_window.py` — Color fade controls.
+- `tests/test_color_fade.py` — New. `tests/test_ui.py` — Color fade test.
+- `docs/design.md`, `docs/plans/gradients.md` — Color fades.

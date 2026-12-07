@@ -552,3 +552,40 @@ def test_gradient_bar_dragging(window, qapp):
     assert gradient().start == gradient().end - 1
     QTest.mouseDClick(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, bar.handle_pos("mid").toPoint())
     assert gradient().mid == 50
+
+
+def test_color_fade_controls(window, tmp_path, no_modal_dialogs):
+    window.color_ramp.toggle.click()
+    layer = window.current_spec().layers[0]
+    assert layer.role == "accent" and layer.gradient.to_role not in (None, "accent", "background")
+    assert not window.gradient_box.isHidden()
+    window.to_role_combo.setCurrentIndex(window.to_role_combo.findData("surface"))
+    assert window.current_spec().layers[0].gradient.to_role == "surface"
+    assert window.layer_list.item(0).text() == "dots (accent → surface)"
+    assert window.refresh_preview()
+    assert "role=accent..surface" in window.cli_command()
+
+    window.duplicate_layer()
+    window.color_ramp.toggle.click()
+    assert [layer.gradient is None for layer in window.current_spec().layers] == [False, True]
+    assert window.layer_list.item(0).text() == "dots (accent)"
+    window.layer_list.setCurrentRow(1)
+    assert window.color_ramp.value() == "surface"
+
+    before = window.current_spec().layers
+    path = window.save_recipe(tmp_path / "r.recipe.json")
+    assert window.open_recipe(path) and window.current_spec().layers == before
+
+    # A theme without the To color gets another one.
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"o": {"background": [0, 0, 0], "text": [255, 255, 255], "accent": [255, 0, 0]}}))
+    assert window.load_theme_file(other)
+    assert window.current_spec().layers[0].gradient.to_role == "text"
+    assert window.refresh_preview()
+
+    data = json.loads(path.read_text())
+    data["layers"][0]["gradient"]["to_role"] = "gone"
+    path.write_text(json.dumps(data))
+    assert window.open_recipe(path)
+    assert "no color 'gone'" in no_modal_dialogs[-1]
+    assert window.refresh_preview()

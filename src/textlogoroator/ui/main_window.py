@@ -69,7 +69,7 @@ from textlogoroator.ui.settings import (
     default_settings_path,
 )
 from textlogoroator.ui.widgets.font_picker import FontPicker
-from textlogoroator.ui.widgets.gradient_editor import GradientEditor, RampRow
+from textlogoroator.ui.widgets.gradient_editor import ColorRampRow, GradientEditor, RampRow
 from textlogoroator.ui.widgets.param_form import FontField, ParamForm
 from textlogoroator.ui.widgets.preview import PreviewWidget
 
@@ -175,7 +175,8 @@ class _LayerState:
             return None
         limits = gradient_limits(PAINT_SETS[self.paint])
         to = {name: value for name, value in self.gradient.to.items() if name in limits}
-        return dataclasses.replace(self.gradient, to=to) if to else None
+        gradient = dataclasses.replace(self.gradient, to=to)
+        return gradient if gradient.active else None
 
     def to_paint_layer(self) -> PaintLayer:
         return PaintLayer(
@@ -402,7 +403,15 @@ class MainWindow(QMainWindow):
 
         self.paint_role_combo = QComboBox()
         self.paint_role_combo.currentIndexChanged.connect(self._on_layer_role_changed)
-        editor_form.addRow("Color", self.paint_role_combo)
+        self.to_role_combo = QComboBox()
+        for combo in (self.paint_role_combo, self.to_role_combo):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(4)
+        self.color_ramp = ColorRampRow(self.paint_role_combo, self.to_role_combo, self._initial_to_role)
+        self.to_role_combo.setToolTip("Color at the end of the gradient")
+        self.color_ramp.changed.connect(self._on_gradient_changed)
+        self.color_ramp.changed.connect(lambda: self._update_layer_item(self._selected_layer))
+        editor_form.addRow("Color", self.color_ramp)
 
         offset_row = QHBoxLayout()
         self.offset_spins: dict[str, QDoubleSpinBox] = {}
@@ -544,11 +553,12 @@ class MainWindow(QMainWindow):
             combo.setCurrentIndex(index)
             combo.blockSignals(False)
 
-        self.paint_role_combo.blockSignals(True)
-        self.paint_role_combo.clear()
-        for key, rgb in palette.colors.items():
-            self.paint_role_combo.addItem(_swatch_icon(rgb), key, key)
-        self.paint_role_combo.blockSignals(False)
+        for combo in (self.paint_role_combo, self.to_role_combo):
+            combo.blockSignals(True)
+            combo.clear()
+            for key, rgb in palette.colors.items():
+                combo.addItem(_swatch_icon(rgb), key, key)
+            combo.blockSignals(False)
 
         bg_key = self.background_combo.currentData()
         used: list[str] = []
@@ -556,6 +566,10 @@ class MainWindow(QMainWindow):
             if layer.role not in palette.colors:
                 layer.role = next_layer_role(palette, used, bg_key)
             used.append(layer.role)
+            gradient = layer.gradient
+            if gradient is not None and gradient.to_role is not None and gradient.to_role not in palette.colors:
+                to_role = next_layer_role(palette, [layer.role], bg_key)
+                layer.gradient = dataclasses.replace(gradient, to_role=to_role)
 
         self._refresh_layer_list()
         self._sync_layer_editor()
@@ -594,7 +608,10 @@ class MainWindow(QMainWindow):
         return self._layers[self._selected_layer]
 
     def _layer_item_label(self, layer: _LayerState) -> str:
-        return f"{layer.paint} ({layer.role})" if layer.role else layer.paint
+        if not layer.role:
+            return layer.paint
+        fade = f" → {layer.gradient.to_role}" if layer.gradient is not None and layer.gradient.to_role else ""
+        return f"{layer.paint} ({layer.role}{fade})"
 
     def _refresh_layer_list(self) -> None:
         """Rebuild the QListWidget rows from ``self._layers`` (top layer first)."""
@@ -655,7 +672,6 @@ class MainWindow(QMainWindow):
             for name, spin in self.offset_spins.items():
                 spin.setValue(getattr(layer, name))
             self.opacity_spin.setValue(round(layer.opacity))
-            self._sync_gradient()
 
             self.paint_role_combo.blockSignals(True)
             if layer.role is not None:
@@ -663,6 +679,7 @@ class MainWindow(QMainWindow):
                 if idx >= 0:
                     self.paint_role_combo.setCurrentIndex(idx)
             self.paint_role_combo.blockSignals(False)
+            self._sync_gradient()
         finally:
             self._syncing_layer_ui = False
 
@@ -671,8 +688,23 @@ class MainWindow(QMainWindow):
         gradient = layer.gradient or Gradient()
         self.param_forms[layer.paint].set_ramps(gradient.to)
         self.opacity_ramp.set_value(gradient.to.get("opacity"))
+        self.color_ramp.set_value(gradient.to_role)
+        self._update_bar_colors()
         self.gradient_editor.set_gradient(gradient)
         self.gradient_box.setVisible(layer.supported_gradient() is not None)
+
+    def _initial_to_role(self, role: str | None) -> str | None:
+        if self._palette is None:
+            return None
+        return next_layer_role(self._palette, [role] if role else [], self.background_combo.currentData())
+
+    def _update_bar_colors(self) -> None:
+        """Show the layer's color fade, if it has one, in the gradient bar."""
+        layer = self._current_layer()
+        keys = (layer.role, layer.gradient.to_role if layer.gradient is not None else None)
+        colors = self._palette.colors if self._palette is not None else {}
+        found = all(key in colors for key in keys)
+        self.gradient_editor.bar.set_colors(tuple(QColor(*colors[key]) for key in keys) if found else None)
 
     def _on_gradient_changed(self) -> None:
         if self._syncing_layer_ui:
@@ -686,7 +718,8 @@ class MainWindow(QMainWindow):
         opacity = self.opacity_ramp.value()
         if opacity is not None:
             to["opacity"] = opacity
-        layer.gradient = dataclasses.replace(self.gradient_editor.gradient(), to=to)
+        layer.gradient = dataclasses.replace(self.gradient_editor.gradient(), to=to, to_role=self.color_ramp.value())
+        self._update_bar_colors()
         show = layer.supported_gradient() is not None
         if show and self.gradient_box.isHidden():
             # It opens below the toggle, maybe out of view. Wait for the new layout.
@@ -809,6 +842,7 @@ class MainWindow(QMainWindow):
         if role is None:
             return
         self._current_layer().role = role
+        self._update_bar_colors()
         self._update_layer_item(self._selected_layer)
         self.schedule_render()
 
@@ -1003,6 +1037,7 @@ class MainWindow(QMainWindow):
         if missing and recipe.theme_path is not None:
             notes.append(f"Theme file not found: {recipe.theme_path}. Using the colors saved in the recipe.")
         roles = [recipe.background_role, recipe.base_role, *(layer.role for layer in recipe.layers)]
+        roles += [layer.gradient.to_role for layer in recipe.layers if layer.gradient is not None]
         for role in dict.fromkeys(r for r in roles if r is not None and r not in palette.colors):
             notes.append(f"The theme has no color {role!r}. Using a default color.")
 

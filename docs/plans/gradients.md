@@ -23,6 +23,7 @@ To get two different fades, duplicate the layer.
 | Setting | Paint sets |
 |---|---|
 | `opacity` | All |
+| Color (theme color to theme color) | All |
 | `radius` | `dots` |
 | `width` | `lines`, `lines-stretch` |
 | `size` | `crosses`, `hashes`, `stars`, `glyphs` |
@@ -99,6 +100,8 @@ The gradient is saved with its layer.
 2. **GUI**: toggles, From → To fields, and the gradient bar. (Done. The bar also
    has Start, Mid and End number fields, for exact values and keyboard use.)
 3. **Tapered line width** for `lines` and `lines-stretch`. (Done.)
+4. **Color fades** from one theme color to another. (Done. In `--layer`:
+   `role=accent..text`.)
 
 ## Saved for Later
 
@@ -109,7 +112,6 @@ The gradient is saved with its layer.
     look.
   - **Stretch**: rows or lines move farther apart along the fade. This suits
     lines, but the fade must run across them.
-- **Color fades** from one theme color to another.
 - **Radial gradients**.
 - **Per-letter gradients**, where the fade restarts on each letter.
 - **Handles on the preview**, to drag the gradient directly on the logo.

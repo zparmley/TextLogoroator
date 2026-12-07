@@ -106,8 +106,11 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         if layer.gradient is not None:
             validate_gradient(paint_set, layer.gradient)
         layer_colors = resolve_colors(spec.palette, spec.background_role, layer.role, spec.base_role)
+        to_color = None
+        if layer.gradient is not None and layer.gradient.to_role is not None:
+            to_color = spec.palette.get(layer.gradient.to_role)
         if layer.visible:
-            resolved_layers.append((layer, paint_set, params, layer_colors))
+            resolved_layers.append((layer, paint_set, params, layer_colors, to_color))
 
     base_colors = resolve_colors(spec.palette, spec.background_role, None, spec.base_role)
 
@@ -124,13 +127,13 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         base.putalpha(mask)
         image.alpha_composite(base)
 
-    for layer, paint_set, params, layer_colors in resolved_layers:
+    for layer, paint_set, params, layer_colors, to_color in resolved_layers:
         if spec.font is not None:
             inherit = {f.name: spec.font for f in font_fields(paint_set) if not getattr(params, f.name)}
             params = dataclasses.replace(params, **inherit)
         scaled = scale_params(paint_set, params, ss)
         field, ramps, extra = None, {}, {}
-        if layer.gradient is not None and layer.gradient.to:
+        if layer.gradient is not None and layer.gradient.active:
             field = GradientField(layer.gradient, mask.getbbox() or (0, 0, *canvas))
             ramps = dict(layer.gradient.to)
         opacity_to = ramps.pop("opacity", None)
@@ -139,6 +142,10 @@ def render_logo(spec: LogoSpec) -> Image.Image:
             ramps = {name: value * ss if name in lengths else value for name, value in ramps.items()}
             extra["vary"] = field.vary(paint_set, scaled, ramps)
         painted = paint_set.paint(canvas, mask, layer_colors, scaled, letters, **extra)
+        if to_color is not None:
+            blend = field.colors(canvas, layer_colors.paint, to_color)
+            blend.putalpha(painted.getchannel("A"))
+            painted = blend
         if paint_set.needs_clip(params):
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
         if opacity_to is not None:

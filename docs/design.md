@@ -309,6 +309,7 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   font is saved by name.
 - **Gradients**: a layer can have `"gradient": {"angle": 0, "start": 0, "end": 100,
   "mid": 50, "to": {"opacity": 20}}`. `to` holds the To value of each setting.
+  `"to_role"` is the theme key of the To color.
 - **Layers** are in bottom-to-top order and include hidden layers. A `glyphs`
   font file is saved as the param `font_file`, with a relative path.
 - **Validation**: Unknown top-level keys are ignored. Unknown paint params,
@@ -345,7 +346,8 @@ textlogoroator paints       # list paint sets and their params
 - `--opacity N`: Paint layer opacity, 0 to 100 percent. In `--layer`, use
   `opacity=`.
 - **Gradients**: in `--layer`, `FROM..TO` makes a setting fade across the text,
-  for example `radius=6..1` or `opacity=100..20`. `gradient-angle`,
+  for example `radius=6..1`, `opacity=100..20` or
+  `role=accent..text`. `gradient-angle`,
   `gradient-start`, `gradient-end` and `gradient-mid` adjust the fade. See the
   [gradients plan](plans/gradients.md).
 - `--layer SPEC`: Repeatable paint layer (`PAINT[:key=value,...]`, for example

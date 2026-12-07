@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPolygonF
@@ -41,9 +42,9 @@ class RampRow(QWidget):
 
     def __init__(
         self,
-        from_spin: QAbstractSpinBox,
-        to_spin: QAbstractSpinBox,
-        initial: Callable[[float], float],
+        from_spin: QWidget,
+        to_spin: QWidget,
+        initial: Callable[[Any], Any],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -69,7 +70,7 @@ class RampRow(QWidget):
         layout.addWidget(self.toggle)
         self._show(False)
         self.toggle.clicked.connect(self._on_toggled)  # clicks only, not setChecked
-        to_spin.valueChanged.connect(self.changed)
+        self._connect_to()
 
     def _show(self, on: bool) -> None:
         self.arrow.setVisible(on)
@@ -78,23 +79,53 @@ class RampRow(QWidget):
 
     def _on_toggled(self, on: bool) -> None:
         if on:
-            self.to_spin.blockSignals(True)
-            self.to_spin.setValue(self._initial(self.from_spin.value()))
-            self.to_spin.blockSignals(False)
+            self._set_to(self._initial(self._from()))
         self._show(on)
         self.changed.emit()
 
-    def value(self) -> float | None:
-        return float(self.to_spin.value()) if self.toggle.isChecked() else None
+    def value(self) -> Any:
+        return self._to() if self.toggle.isChecked() else None
 
-    def set_value(self, value: float | None) -> None:
+    # How to read and write the editors; a subclass can use other widgets.
+
+    def _connect_to(self) -> None:
+        self.to_spin.valueChanged.connect(self.changed)
+
+    def _from(self) -> Any:
+        return self.from_spin.value()
+
+    def _to(self) -> Any:
+        return float(self.to_spin.value())
+
+    def _set_to(self, value: Any) -> None:
+        self.to_spin.blockSignals(True)
+        self.to_spin.setValue(round(value) if isinstance(self.to_spin, QSpinBox) else value)
+        self.to_spin.blockSignals(False)
+
+    def set_value(self, value: Any) -> None:
         """Show a To value, or turn the toggle off. Does not emit ``changed``."""
         if value is not None:
-            self.to_spin.blockSignals(True)
-            self.to_spin.setValue(round(value) if isinstance(self.to_spin, QSpinBox) else value)
-            self.to_spin.blockSignals(False)
+            self._set_to(value)
         self.toggle.setChecked(value is not None)
         self._show(value is not None)
+
+
+class ColorRampRow(RampRow):
+    """A ``RampRow`` with combos whose item data are theme keys."""
+
+    def _connect_to(self) -> None:
+        self.to_spin.currentIndexChanged.connect(self.changed)
+
+    def _from(self) -> str | None:
+        return self.from_spin.currentData()
+
+    def _to(self) -> str | None:
+        return self.to_spin.currentData()
+
+    def _set_to(self, value: str | None) -> None:
+        self.to_spin.blockSignals(True)
+        self.to_spin.setCurrentIndex(self.to_spin.findData(value))
+        self.to_spin.blockSignals(False)
 
 
 class GradientBar(QWidget):
@@ -113,6 +144,7 @@ class GradientBar(QWidget):
         super().__init__(parent)
         self.gradient = Gradient()
         self._dragging: str | None = None
+        self._colors = (_FROM_COLOR, _TO_COLOR)
         self.setFixedHeight(self.BAR_HEIGHT + 14)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
@@ -120,6 +152,11 @@ class GradientBar(QWidget):
 
     def set_gradient(self, gradient: Gradient) -> None:
         self.gradient = gradient
+        self.update()
+
+    def set_colors(self, colors: tuple[QColor, QColor] | None) -> None:
+        """Show a color fade; ``None`` shows the neutral blue."""
+        self._colors = colors or (_FROM_COLOR, _TO_COLOR)
         self.update()
 
     # ---- geometry -------------------------------------------------------
@@ -185,7 +222,7 @@ class GradientBar(QWidget):
         painter.setClipPath(outline)
         for x in range(int(bar.left()), int(bar.right()) + 1):
             t = self.gradient.position((x - bar.left()) / bar.width())
-            a, b = _FROM_COLOR, _TO_COLOR
+            a, b = self._colors
             color = QColor(*(round(p + (q - p) * t) for p, q in zip(a.getRgb()[:3], b.getRgb()[:3])))
             painter.fillRect(x, 0, 1, self.BAR_HEIGHT, color)
         painter.restore()

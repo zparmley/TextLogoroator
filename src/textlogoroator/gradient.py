@@ -18,6 +18,7 @@ from PIL import Image
 
 from textlogoroator.paints import PaintError, PaintSet, param_fields
 from textlogoroator.paints._grid import rotated_basis
+from textlogoroator.themes import RGB
 
 _LEVELS = 256  # marks are drawn in this many steps, so that stamps can be reused
 
@@ -30,6 +31,12 @@ class Gradient:
     mid: float = 50.0  # percent from start to end where the halfway value falls
     # To values: "opacity", or a paint param with ``gradient`` metadata.
     to: Mapping[str, float] = field(default_factory=dict)
+    to_role: str | None = None  # theme key of the To color
+
+    @property
+    def active(self) -> bool:
+        """True if any setting follows the gradient."""
+        return bool(self.to) or self.to_role is not None
 
     def position(self, fraction: float) -> float:
         """Progress from 0 (From) to 1 (To) at ``fraction`` (0 to 1) of the way across the text."""
@@ -39,7 +46,7 @@ class Gradient:
 
 
 #: Gradient settings that are single numbers.
-SETTINGS = {f.name: f.default for f in dataclasses.fields(Gradient) if f.name != "to"}
+SETTINGS = {f.name: f.default for f in dataclasses.fields(Gradient) if f.name not in ("to", "to_role")}
 
 
 def gradient_limits(paint_set: PaintSet) -> dict[str, tuple[float, float]]:
@@ -99,6 +106,10 @@ class GradientField:
         return strip.transform(
             size, Image.Transform.AFFINE, (self.u[0], self.u[1], -low, 0, 0, 0.5), Image.Resampling.NEAREST
         )
+
+    def colors(self, size: tuple[int, int], start: RGB, end: RGB) -> Image.Image:
+        """``"RGB"`` image that fades from ``start`` to ``end``."""
+        return Image.composite(Image.new("RGB", size, end), Image.new("RGB", size, start), self.alpha(size, 0, 100))
 
     def vary(self, paint_set: PaintSet, params: Any, to: Mapping[str, float]) -> Callable[[float, float], Any]:
         """Return a function that gives the params at a canvas point. ``to`` lengths are already scaled."""

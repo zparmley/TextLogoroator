@@ -144,6 +144,7 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     numbers: dict[str, float] = {}
     gradient: dict[str, float] = {}
     ramps: dict[str, float] = {}
+    to_role: str | None = None
     overrides: dict[str, Any] = {}
     if sep and rest.strip():
         for item in _split_layer_options(rest):
@@ -158,7 +159,11 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
             if key == "role":
                 if not val:
                     raise PaintError("Layer option 'role' must not be empty")
-                role = val
+                start, dots, end = val.partition("..")
+                if dots and not (start.strip() and end.strip()):
+                    raise PaintError(f"role: expected FROM..TO, got {val!r}")
+                role = start.strip()
+                to_role = end.strip() or None
                 continue
             if key.removeprefix("gradient_") != key and key.removeprefix("gradient_") in SETTINGS:
                 try:
@@ -203,9 +208,10 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                 overrides[f.name] = val
     params = paint_set.Params(**overrides)
     validate_params(paint_set, params)
-    if gradient and not ramps:
+    has_gradient = bool(ramps) or to_role is not None
+    if gradient and not has_gradient:
         raise PaintError("Gradient options need a setting with a range, for example opacity=100..20")
-    layer_gradient = Gradient(**gradient, to=ramps) if ramps else None
+    layer_gradient = Gradient(**gradient, to=ramps, to_role=to_role) if has_gradient else None
     if layer_gradient is not None:
         validate_gradient(paint_set, layer_gradient)
     return PaintLayer(paint=paint_set.name, params=params, role=role, gradient=layer_gradient, **numbers)
@@ -216,7 +222,9 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
     paint_set = get_paint_set(layer.paint)
     _, default_paint = default_role_keys(palette, background_role)
     parts: list[str] = []
-    if layer.role is not None and layer.role != default_paint:
+    if layer.gradient is not None and layer.gradient.to_role is not None:
+        parts.append(f"role={_escape_layer_value(f'{layer.role or default_paint}..{layer.gradient.to_role}')}")
+    elif layer.role is not None and layer.role != default_paint:
         parts.append(f"role={_escape_layer_value(layer.role)}")
     to = layer.gradient.to if layer.gradient is not None else {}
     for name, default in _LAYER_NUMBERS.items():
@@ -225,7 +233,7 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
             parts.append(f"{name}={_fmt(value)}..{_fmt(to[name])}")
         elif value != default:
             parts.append(f"{name}={_fmt(value)}")
-    if layer.gradient is not None and to:
+    if layer.gradient is not None and layer.gradient.active:
         for name, default in SETTINGS.items():
             value = getattr(layer.gradient, name)
             if value != default:
@@ -270,7 +278,7 @@ def render_argv(
 
     visible_layers = tuple(layer for layer in spec.effective_layers() if layer.visible)
     # Only --layer can express a gradient.
-    has_gradient = any(layer.gradient is not None and layer.gradient.to for layer in visible_layers)
+    has_gradient = any(layer.gradient is not None and layer.gradient.active for layer in visible_layers)
     if len(visible_layers) == 1 and not has_gradient:
         layer = visible_layers[0]
         _, default_paint = default_role_keys(spec.palette, spec.background_role)
@@ -343,7 +351,9 @@ def _gradient_from_args(args: argparse.Namespace, layer: PaintLayer) -> Gradient
         if getattr(args, _param_dest(layer.paint, f.name)) is not None or args.paint not in (None, layer.paint):
             replaced.add(f.name)
     to = {name: value for name, value in layer.gradient.to.items() if name not in replaced}
-    return dataclasses.replace(layer.gradient, to=to) if to else None
+    to_role = layer.gradient.to_role if args.paint_role is None else None
+    gradient = dataclasses.replace(layer.gradient, to=to, to_role=to_role)
+    return gradient if gradient.active else None
 
 
 def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Recipe:
