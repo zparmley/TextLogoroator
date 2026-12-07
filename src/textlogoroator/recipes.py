@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from textlogoroator.fonts import is_font_file, resolve_font
-from textlogoroator.paints import PaintError, get_paint_set, param_fields, validate_params
+from textlogoroator.paints import PaintError, font_fields, get_paint_set, param_fields, validate_params
 from textlogoroator.spec import DEFAULT_PADDING, DEFAULT_SIZE, DEFAULT_SUPERSAMPLE, LogoSpec, PaintLayer
 from textlogoroator.themes import Palette, ThemeError, bundled_sample_theme, load_theme, parse_themes
 
@@ -123,9 +123,13 @@ def _path_from(text: str, base_dir: Path) -> Path:
 # ---- writing ----------------------------------------------------------------
 
 
-def _layer_to_dict(layer: PaintLayer) -> dict[str, Any]:
+def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     paint_set = get_paint_set(layer.paint)
     params = layer.params if layer.params is not None else paint_set.Params()
+    try:
+        validate_params(paint_set, params)
+    except PaintError as exc:
+        raise RecipeError(str(exc)) from exc
     data: dict[str, Any] = {"paint": layer.paint}
     if layer.role is not None:
         data["role"] = layer.role
@@ -133,6 +137,9 @@ def _layer_to_dict(layer: PaintLayer) -> dict[str, Any]:
     data["offset_x"] = layer.offset_x
     data["offset_y"] = layer.offset_y
     data["params"] = {f.name: getattr(params, f.name) for f in param_fields(paint_set)}
+    for f in font_fields(paint_set):  # as for the logo's font: a path goes in "<name>_file"
+        if is_font_file(getattr(params, f.name)):
+            data["params"][f"{f.name}_file"] = _path_text(data["params"].pop(f.name), base_dir)
     return data
 
 
@@ -161,7 +168,7 @@ def recipe_to_dict(recipe: Recipe, base_dir: Path) -> dict[str, Any]:
         data["base_role"] = recipe.base_role
     data["transparent"] = recipe.transparent
     data["supersample"] = recipe.supersample
-    data["layers"] = [_layer_to_dict(layer) for layer in recipe.layers]
+    data["layers"] = [_layer_to_dict(layer, base_dir) for layer in recipe.layers]
     if recipe.output is not None:
         _check_output(recipe.output)
         data["output"] = _path_text(recipe.output, base_dir)
@@ -207,7 +214,7 @@ def _get(data: dict[str, Any], key: str, kind: type, default: Any = None, prefix
     return default if value is None else _typed(value, kind, prefix + key)
 
 
-def _layer_from_dict(raw: Any, label: str) -> PaintLayer:
+def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
     data = _typed(raw, dict, label)
     prefix = f"{label}."
     name = _get(data, "paint", str, prefix=prefix)
@@ -219,8 +226,13 @@ def _layer_from_dict(raw: Any, label: str) -> PaintLayer:
             f.name: {"bool": bool, "int": int, "float": float, "str": str}[str(f.type)]
             for f in param_fields(paint_set)
         }
+        font_files = {f"{f.name}_file": f.name for f in font_fields(paint_set)}
         values = {}
         for key, value in _get(data, "params", dict, {}, prefix).items():
+            if key in font_files:
+                path = _typed(value, str, f"{prefix}params.{key}")
+                values[font_files[key]] = str(_path_from(path, base_dir))
+                continue
             if key not in kinds:
                 raise RecipeError(f"Recipe {label!r}: unknown option {key!r} for paint set {name!r}")
             values[key] = _typed(value, kinds[key], f"{prefix}params.{key}")
@@ -307,7 +319,7 @@ def recipe_from_dict(data: Any, base_dir: Path) -> Recipe:
         base_role=_get(data, "base_role", str),
         transparent=_get(data, "transparent", bool, False),
         supersample=supersample,
-        layers=tuple(_layer_from_dict(raw, f"layers[{i}]") for i, raw in enumerate(layers_raw)),
+        layers=tuple(_layer_from_dict(raw, f"layers[{i}]", base_dir) for i, raw in enumerate(layers_raw)),
         output=output,
     )
 

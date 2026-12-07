@@ -6,9 +6,12 @@ A paint set is an object registered in ``PAINT_SETS``. Each paint set has:
 - ``Params``: a frozen dataclass. Field defaults are the CLI/GUI defaults.
   Field ``metadata`` keys (all optional):
     ``unit``    ``"px"`` lengths are scaled by the renderer's supersample factor;
-                ``"deg"`` is informational.
+                ``"deg"`` and ``"%"`` are informational.
     ``min`` / ``max``  inclusive numeric bounds checked by ``validate_params``.
     ``choices`` allowed values for ``str`` fields.
+    ``nonempty`` ``True`` if a ``str`` field must not be blank.
+    ``font``    ``True`` for a font name or font file path. The renderer replaces
+                an empty value with the logo's font.
     ``help``    one-line description for CLI help and GUI tooltips.
 - ``paint(size, mask, colors, params, letters) -> RGBA Image``: draws the pattern on a
   transparent canvas of ``size``. ``params`` lengths are already scaled.
@@ -94,8 +97,14 @@ def validate_params(paint_set: PaintSet, params: Any) -> None:
             raise PaintError(f"{label} must be >= {meta['min']}, got {value}")
         if "max" in meta and value > meta["max"]:
             raise PaintError(f"{label} must be <= {meta['max']}, got {value}")
+        if meta.get("nonempty") and not value.strip():
+            raise PaintError(f"{label} must not be empty")
         if "choices" in meta and value not in meta["choices"]:
             raise PaintError(f"{label} must be one of {', '.join(meta['choices'])}, got {value!r}")
+
+
+def font_fields(paint_set: PaintSet) -> tuple[dataclasses.Field, ...]:
+    return tuple(f for f in param_fields(paint_set) if f.metadata.get("font"))
 
 
 def scale_params(paint_set: PaintSet, params: Any, factor: float) -> Any:
@@ -111,3 +120,4 @@ def scale_params(paint_set: PaintSet, params: Any, factor: float) -> Any:
 # Register built-in paint sets.
 from textlogoroator.paints import dots as _dots  # noqa: E402,F401
 from textlogoroator.paints import lines as _lines  # noqa: E402,F401
+from textlogoroator.paints import marks as _marks  # noqa: E402,F401

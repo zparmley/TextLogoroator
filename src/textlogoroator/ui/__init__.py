@@ -19,7 +19,7 @@ QMainWindow, QWidget {
     color: #1F242D;
     font-size: 12px;
 }
-QLabel, QCheckBox, QStackedWidget, ParamForm {
+QLabel, QCheckBox, QStackedWidget, ParamForm, FontField, FontPicker {
     background-color: transparent;
 }
 QGroupBox {

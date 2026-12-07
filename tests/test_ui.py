@@ -383,3 +383,36 @@ def test_drop_shadow_offset(window, tmp_path):
     before = window.current_spec()
     assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
     assert window.current_spec().layers == before.layers
+
+
+def test_glyphs_editor(window, tmp_path, no_modal_dialogs, fixture_fonts):
+    window.add_layer("glyphs")
+    editors = window.current_param_form().editors
+    field = editors["font"]
+    editors["char"].setText("w")
+    params = window.current_spec().layers[1].params
+    assert (params.char, params.font) == ("w", "")
+    assert field.same_check.isChecked() and field.picker.isHidden()
+    assert window.refresh_preview()
+
+    field.same_check.setChecked(False)
+    field.picker.set_font("Orbitron:Black")
+    assert window.current_spec().layers[1].params.font == "Orbitron:Black"
+    assert window.font_picker.font() != "Orbitron:Black"  # the logo's font is separate
+    window.layer_list.setCurrentRow(1)
+    window.layer_list.setCurrentRow(0)
+    assert window.current_param_form().editors["font"].value() == "Orbitron:Black"
+
+    # A recipe with a missing glyph font falls back to the text font.
+    path = window.save_recipe(tmp_path / "r.recipe.json")
+    path.write_text(path.read_text().replace("Orbitron:Black", "Nope:Bold"))
+    assert window.open_recipe(path)
+    assert "'Nope' not found" in no_modal_dialogs[0]
+    assert window.current_spec().layers[1].params.font == ""
+
+    font = next(fixture_fonts.rglob("Audiowide*.ttf"))
+    assert window.add_font_file(font, field.picker)
+    field.same_check.setChecked(False)
+    assert window.current_spec().layers[1].params.font == str(font)
+    editors["char"].setText("")
+    assert not window.refresh_preview()

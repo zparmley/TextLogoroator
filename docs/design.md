@@ -152,6 +152,33 @@ a paint set therefore needs no changes in the CLI or the GUI.
 | `stagger` | `false` | Offset alternate rows by half a spacing (hex-like grid) |
 | `placement` | `center` | `center`: draw whole dots whose center is inside the letter. `clip`: clip dots at the letter edges. |
 
+**Marks** (`crosses`, `hashes`, `stars`, `glyphs`): One small shape, repeated on
+a grid like `dots`. All four have these params:
+
+| Param | Default | Meaning |
+|---|---|---|
+| `spacing` | 14 px (`hashes`: 18) | Distance between mark centers |
+| `size` | `crosses` 10, `hashes` 14, `stars` 12, `glyphs` 18 px | Line length, star diameter or font size |
+| `rotation` | 0° | Rotation of each mark, counter-clockwise |
+| `angle` | 0° | Grid rotation; does not rotate the marks |
+| `stagger`, `placement` | | As for `dots` |
+
+| Paint set | Param | Default | Meaning |
+|---|---|---|---|
+| `crosses` | `legs` | 2 | Number of lines through the center: 2 looks like x, 3 like * |
+| | `width`, `cap` | 2 px, `butt` | As for `lines` |
+| `hashes` | `gap` | 5 px | Distance between parallel lines |
+| | `slant` | 10° | Lean of the upright lines |
+| | `width`, `cap` | 1.5 px, `butt` | As for `lines` |
+| `stars` | `points` | 5 | Number of points |
+| | `inner` | 38 % | Inner radius as a percentage of the outer radius |
+| `glyphs` | `char` | `o` | Character (or short text) to repeat |
+| | `font` | empty | `"Family[:Style]"` or a font file. Empty uses the logo's font. |
+
+Each mark is drawn once as a stamp and pasted at every grid point. Glyphs are
+centered on their ink. The renderer fills in an empty param that has `font`
+metadata with the logo's font.
+
 **`lines`**: Parallel stripes.
 
 | Param | Default | Meaning |
@@ -279,7 +306,8 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   as `bundled:sample.json`.
 - **Font**: `font` is `"Family[:Style]"`; `font_file` is a path. The default
   font is saved by name.
-- **Layers** are in bottom-to-top order and include hidden layers.
+- **Layers** are in bottom-to-top order and include hidden layers. A `glyphs`
+  font file is saved as the param `font_file`, with a relative path.
 - **Validation**: Unknown top-level keys are ignored. Unknown paint params,
   wrong types, newer schema versions and an `output` that is not `.png` are
   errors. Saving over the recipe's own theme file is refused.
@@ -308,6 +336,7 @@ textlogoroator paints       # list paint sets and their params
 - `--paint NAME`: A paint set for single-layer renders. Default: `dots`.
 - Paint parameters as `--<paint>-<param>`, for example `--dots-spacing 16` or
   `--lines-angle 30`.
+- In `--layer` values, write a comma as `\,` and a backslash as `\\`.
 - `--offset-x PX`, `--offset-y PX`: Move the paint layer. In `--layer`, use
   `offset_x=` and `offset_y=`.
 - `--layer SPEC`: Repeatable paint layer (`PAINT[:key=value,...]`, for example
@@ -396,6 +425,7 @@ src/textlogoroator/
   themes.py          Palette, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
   paints/dots.py
+  paints/marks.py    crosses, hashes, stars, glyphs
   paints/lines.py    lines, lines-stretch (segments, overhang, caps)
   ui/__init__.py     GUI main(), app stylesheet
   ui/main_window.py  MainWindow

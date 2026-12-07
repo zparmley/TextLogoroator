@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import re
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -48,7 +49,9 @@ def _add_paint_params(parser: argparse.ArgumentParser) -> None:
                 kwargs["choices"] = meta["choices"]
             else:
                 kwargs["type"] = {"int": int, "float": float, "str": str}.get(str(f.type), f.type)
-                kwargs["metavar"] = "DEG" if meta.get("unit") == "deg" else "PX" if meta.get("unit") == "px" else "N"
+                kwargs["metavar"] = {"deg": "DEG", "px": "PX"}.get(
+                    meta.get("unit"), f.name.upper() if f.type == "str" else "N"
+                )
             group.add_argument(_param_flag(name, f.name), **kwargs)
 
 
@@ -113,6 +116,21 @@ def _parse_bool(raw: str, label: str) -> bool:
     raise PaintError(f"{label}: expected true/false, got {raw!r}")
 
 
+def _split_layer_options(text: str) -> list[str]:
+    """Split on commas. A backslash escapes a comma or a backslash."""
+    items = [""]
+    for escaped, comma, other in re.findall(r"\\([\\,])|(,)|(.)", text, re.DOTALL):
+        if comma:
+            items.append("")
+        else:
+            items[-1] += escaped or other
+    return items
+
+
+def _escape_layer_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(",", "\\,")
+
+
 def parse_layer_spec(spec_text: str) -> PaintLayer:
     """Parse ``PAINT[:key=value,...]`` into a validated ``PaintLayer``."""
     paint_name, sep, rest = spec_text.partition(":")
@@ -122,7 +140,7 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     offsets: dict[str, float] = {}
     overrides: dict[str, Any] = {}
     if sep and rest.strip():
-        for item in rest.split(","):
+        for item in _split_layer_options(rest):
             item = item.strip()
             if not item:
                 continue
@@ -172,7 +190,7 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
     _, default_paint = default_role_keys(palette, background_role)
     parts: list[str] = []
     if layer.role is not None and layer.role != default_paint:
-        parts.append(f"role={layer.role}")
+        parts.append(f"role={_escape_layer_value(layer.role)}")
     parts += [f"{name}={_fmt(getattr(layer, name))}" for name in _OFFSETS if getattr(layer, name)]
     if layer.params is not None:
         for f in param_fields(paint_set):
@@ -182,7 +200,7 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
             if isinstance(value, bool):
                 parts.append(f"{f.name}={'true' if value else 'false'}")
             else:
-                parts.append(f"{f.name}={_fmt(value)}")
+                parts.append(f"{f.name}={_escape_layer_value(_fmt(value))}")
     return f"{layer.paint}:{','.join(parts)}" if parts else layer.paint
 
 
@@ -228,6 +246,8 @@ def render_argv(
                 flag = _param_flag(layer.paint, f.name)
                 if isinstance(value, bool):
                     argv.append(flag if value else f"--no-{flag[2:]}")
+                elif isinstance(value, str) and value.startswith("-"):
+                    argv.append(f"{flag}={value}")  # or argparse reads the value as an option
                 else:
                     argv += [flag, _fmt(value)]
     else:

@@ -11,12 +11,13 @@ interpret this file.
 ### Baseline
 
 CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
-and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
+and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
+`lines` and `lines-stretch` paint sets
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
 offset for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Repo is green:
-`uv run pytest` passes (151 passed, 0 failed).
+`uv run pytest` passes (188 passed, 0 failed).
 
 ### Living Docs
 
@@ -43,6 +44,8 @@ restore a complete logo in the CLI and GUI. Repo is green:
 - Try `lines-stretch`, `span`, `overhang` and `cap` in the GUI on real logos. Check
   that `overhang` measured along the line looks right at steep angles; if
   not, consider measuring it straight out from the letter edge (D-033).
+- Try the mark paint sets (`crosses`, `hashes`, `stars`, `glyphs`) on real
+  logos and adjust their default sizes.
 - Decide whether layers need per-layer opacity or additional paint sets.
 - Measure preview speed with multiple layers at large font sizes; move preview
   rendering to a worker thread only if the GUI lags.
@@ -715,3 +718,45 @@ layer and offset the copy to make a drop shadow.
   `ui/main_window.py` — Offset support.
 - `tests/test_offset.py` — New. `tests/test_ui.py` — Drop shadow test.
 - `docs/design.md` — Offsets.
+
+## 2026-12-07.0 Mark paint sets
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: paints, rendering, cli, gui, recipes, docs
+
+### Summary
+
+Added four paint sets that repeat a mark on a grid, like `dots`: `crosses`
+(lines through one point), `hashes` (#), `stars` and `glyphs` (any character).
+
+### Outcomes
+
+- All four work in the CLI, GUI and recipes. The GUI font field has a **Same as
+  text** check box and its own font picker.
+- Rendered samples and an offscreen GUI screenshot look correct.
+- Verification: `uv run pytest` passes (188 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-047**: The cross-mark paint set is named `crosses`, with `legs` (the user
+  suggested "spurs" and asked for a better name) — "Crosses" describes the
+  shape. Two legs make an x, as the user asked.
+- **D-048**: `glyphs` uses the logo's font unless its `font` param is set — The
+  user suggested a cascading font or a separate one; this gives both.
+- **D-049**: In `--layer` values, a backslash escapes a comma or a backslash —
+  Otherwise **Copy CLI Command** could not express a comma character.
+- **D-050**: Mark `rotation` and grid `angle` are separate params — Each is
+  useful without the other.
+
+### Changelog
+
+- `src/textlogoroator/paints/marks.py` — New: the four paint sets.
+- `src/textlogoroator/paints/__init__.py` — `font` and `nonempty` metadata.
+- `src/textlogoroator/render.py` — Fills in empty font params.
+- `src/textlogoroator/recipes.py` — Relative font files in layer params;
+  invalid params are refused when saving.
+- `src/textlogoroator/cli.py` — Comma escapes; values that start with `-`.
+- `src/textlogoroator/ui/` — `FontField`, text and percentage fields; a missing
+  glyph font in a recipe falls back to the text font.
+- `tests/test_marks.py` — New. `tests/test_ui.py` — Glyph editor test.
+- `docs/design.md`, `README.md` — Mark paint sets.

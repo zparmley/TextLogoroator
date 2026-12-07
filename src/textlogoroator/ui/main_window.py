@@ -7,6 +7,7 @@ and calls ``render_logo`` (see ``docs/design.md``, GUI).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import dataclasses
 import re
 import shlex
 from pathlib import Path
@@ -38,7 +39,7 @@ from PySide6.QtWidgets import (
 
 from textlogoroator.cli import render_argv
 from textlogoroator.fonts import FontError, is_font_file, resolve_font
-from textlogoroator.paints import PAINT_SETS, PaintError
+from textlogoroator.paints import PAINT_SETS, PaintError, font_fields, get_paint_set
 from textlogoroator.recipes import RECIPE_SUFFIX, Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, render_logo
 from textlogoroator.spec import (
@@ -67,7 +68,7 @@ from textlogoroator.ui.settings import (
     default_settings_path,
 )
 from textlogoroator.ui.widgets.font_picker import FontPicker
-from textlogoroator.ui.widgets.param_form import ParamForm
+from textlogoroator.ui.widgets.param_form import FontField, ParamForm
 from textlogoroator.ui.widgets.preview import PreviewWidget
 
 DEFAULT_TEXT = "LOGO"
@@ -346,6 +347,10 @@ class MainWindow(QMainWindow):
             self.paint_set_combo.addItem(name)
             form = ParamForm(paint_set)
             form.changed.connect(self._on_param_form_changed)
+            for editor in form.editors.values():
+                if isinstance(editor, FontField):
+                    picker = editor.picker
+                    picker.browseRequested.connect(lambda picker=picker: self._open_font_dialog(picker))
             self.param_forms[name] = form
             self.param_stack.addWidget(form)
         self.paint_set_combo.currentTextChanged.connect(self._on_paint_set_changed)
@@ -500,18 +505,18 @@ class MainWindow(QMainWindow):
 
     # ---- fonts and paint sets -----------------------------------------
 
-    def _open_font_dialog(self) -> None:
+    def _open_font_dialog(self, picker: FontPicker | None = None) -> None:
         start = self.recent_dirs.get(FONT_DIR) or Path.home()
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose Font File", str(start), "Fonts (*.ttf *.otf *.ttc *.otc);;All Files (*)"
         )
         if path:
-            self.add_font_file(path)
+            self.add_font_file(path, picker)
             self.recent_dirs.set(FONT_DIR, Path(path).parent)
 
-    def add_font_file(self, path: str | Path) -> bool:
+    def add_font_file(self, path: str | Path, picker: FontPicker | None = None) -> bool:
         """Use a font file. Shows a warning and returns ``False`` if it is not a readable font."""
-        if self.font_picker.add_font_file(path):
+        if (picker or self.font_picker).add_font_file(path):
             return True
         QMessageBox.warning(self, "Could Not Open Font", f"{Path(path).name} is not a readable font file.")
         return False
@@ -911,7 +916,10 @@ class MainWindow(QMainWindow):
 
         bg_key = recipe.background_role if recipe.background_role in palette.colors else default_role_keys(palette)[0]
         default_paint = default_role_keys(palette, bg_key)[1]
-        self._layers = [_LayerState.from_paint_layer(layer, default_paint) for layer in recipe.layers]
+        self._layers = [
+            _LayerState.from_paint_layer(self._replace_missing_fonts(layer, notes), default_paint)
+            for layer in recipe.layers
+        ]
         self._selected_layer = len(self._layers) - 1
         self._set_themes(recipe.theme_path, themes, palette, missing)
         self.background_combo.setCurrentIndex(self.background_combo.findData(bg_key))
@@ -945,3 +953,16 @@ class MainWindow(QMainWindow):
         if notes:
             QMessageBox.warning(self, "Recipe Opened With Changes", "\n\n".join(notes))
         return True
+
+    @staticmethod
+    def _replace_missing_fonts(layer: PaintLayer, notes: list[str]) -> PaintLayer:
+        """Make paint options with a missing font use the logo's font."""
+        for f in font_fields(get_paint_set(layer.paint)):
+            font = getattr(layer.params, f.name, "")
+            try:
+                if font:
+                    resolve_font(font)
+            except FontError as exc:
+                notes.append(f"{exc} Using the text font for the {layer.paint} layer.")
+                layer = dataclasses.replace(layer, params=dataclasses.replace(layer.params, **{f.name: ""}))
+        return layer

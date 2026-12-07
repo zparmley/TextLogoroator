@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import unicodedata
 from functools import cache
@@ -9,7 +10,7 @@ from functools import cache
 from PIL import Image, ImageChops, ImageDraw
 
 from textlogoroator.fonts import load_font
-from textlogoroator.paints import LetterMask, get_paint_set, scale_params, validate_params
+from textlogoroator.paints import LetterMask, font_fields, get_paint_set, scale_params, validate_params
 from textlogoroator.spec import LogoSpec
 from textlogoroator.themes import resolve_colors
 
@@ -119,6 +120,9 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         image.alpha_composite(base)
 
     for layer, paint_set, params, layer_colors in resolved_layers:
+        if spec.font is not None:
+            inherit = {f.name: spec.font for f in font_fields(paint_set) if not getattr(params, f.name)}
+            params = dataclasses.replace(params, **inherit)
         painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss), letters)
         if paint_set.needs_clip(params):
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))

@@ -1,7 +1,7 @@
 # TextLogoroator
 
 Generate stylized text logos: render text in a font, paint over the letter
-shapes with a paint set (dots, lines, lines-stretch, ...), and color the result with an
+shapes with a paint set (dots, lines, crosses, hashes, stars, any character, ...), and color the result with an
 [ImageThemeExtractor](https://github.com/zparmley/ImageThemeExtractor) theme.
 TextLogoroator has a CLI and a PySide6 GUI.
 
@@ -18,6 +18,8 @@ uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
     --layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true
 uv run textlogoroator render "tnt" --theme theme.json -o logo.png --base-role text \
     --paint lines-stretch --lines-stretch-angle 0 --lines-stretch-overhang 8 --lines-stretch-cap round
+uv run textlogoroator render "LOGO" --theme theme.json -o logo.png \
+    --layer crosses:legs=3 --layer "glyphs:char=w,font=Times New Roman:Bold,role=text"
 uv run textlogoroator render "LOGO" --theme theme.json -o logo.png --save-recipe logo.recipe.json
 uv run textlogoroator render --recipe logo.recipe.json             # replay; options override it
 uv run textlogoroator gui       # open the GUI (live preview, export, copy CLI command)
