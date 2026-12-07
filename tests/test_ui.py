@@ -329,3 +329,38 @@ def test_recipe_with_missing_parts(window, tmp_path, theme_file, no_modal_dialog
     assert window.cli_command() is None  # no theme file for the command to name
     window.size_spin.setValue(60)
     assert window.refresh_preview()
+
+
+def test_eye_toggles_layer(window, qapp):
+    """A real click on the eye hides and shows the layer."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+    import textlogoroator.ui as ui
+
+    for name in ("eye.svg", "eye-off.svg"):
+        assert (ui._ICONS / name).is_file()
+    qapp.setStyleSheet(ui._APP_STYLESHEET)
+    try:
+        window.add_layer()  # row 0; the first layer is row 1
+        window.show()
+        qapp.processEvents()
+        view = window.layer_list
+        option = QStyleOptionViewItem()
+        view.initViewItemOption(option)
+        option.rect = view.visualItemRect(view.item(1))
+        option.features |= QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+        eye = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, option, view).center()
+
+        def click():
+            QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, eye)
+
+        click()
+        assert not window._layers[0].visible and window._layers[1].visible
+        assert view.item(1).font().italic() and "show" in view.item(1).toolTip()
+        click()
+        assert window._layers[0].visible
+        assert not view.item(1).font().italic() and "hide" in view.item(1).toolTip()
+    finally:
+        qapp.setStyleSheet("")

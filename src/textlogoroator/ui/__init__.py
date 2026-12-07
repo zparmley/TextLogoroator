@@ -95,21 +95,28 @@ QListWidget::item:selected {
     background-color: #DCE8FB;
     color: #1F242D;
 }
+/* The layer list's check box is drawn as an eye: checked = visible. */
 QListWidget::indicator {
-    width: 13px;
-    height: 13px;
-    border: 1px solid #9FA9B8;
+    width: 18px;
+    height: 18px;
     border-radius: 3px;
-    background-color: #FFFFFF;
+}
+QListWidget::indicator:hover {
+    background-color: #C9D8F2;
 }
 QListWidget::indicator:checked {
-    background-color: #2E6CDC;
-    border-color: #275EC2;
+    image: url("@ICONS@/eye.svg");
+}
+QListWidget::indicator:unchecked {
+    image: url("@ICONS@/eye-off.svg");
 }
 QPushButton#layerActionButton {
     padding: 3px 8px;
 }
 """
+
+_ICONS = Path(__file__).resolve().parent.parent / "assets" / "icons"
+_APP_STYLESHEET = _APP_STYLESHEET.replace("@ICONS@", _ICONS.as_posix())
 
 # Keeps the window alive when an existing QApplication owns the event loop.
 _windows: list[MainWindow] = []

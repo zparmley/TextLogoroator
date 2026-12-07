@@ -15,7 +15,7 @@ and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`), using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Repo is green:
-`uv run pytest` passes (143 passed, 0 failed).
+`uv run pytest` passes (144 passed, 0 failed).
 
 ### Living Docs
 
@@ -646,3 +646,32 @@ has `render --recipe` and `--save-recipe`. The GUI has **Open Recipe…** and
   Recipe tests and updates.
 - `docs/design.md` — New **Recipes** section; CLI and GUI updated. `README.md` —
   Recipe usage.
+
+## 2026-12-06.2 Eye icons for layer visibility
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: gui, assets, docs
+
+### Summary
+
+The layer list now shows an eye icon to hide or show each layer. It replaces
+the plain check box. Hidden layers are dimmed and italic.
+
+### Outcomes
+
+- A test clicks the eye and checks that the layer hides and shows.
+- Offscreen GUI screenshot: open and crossed-out eyes render correctly at 2×.
+- Verification: `uv run pytest` passes (144 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-044**: The eye is the existing list check box, drawn with SVG icons from
+  the app stylesheet — Keeps the visibility logic and keyboard toggle, and
+  needs no custom delegate.
+
+### Changelog
+
+- `src/textlogoroator/assets/icons/` — New `eye.svg` and `eye-off.svg`.
+- `src/textlogoroator/ui/__init__.py` — Eye indicator styles.
+- `src/textlogoroator/ui/main_window.py` — `_style_layer_item`.
+- `tests/test_ui.py` — Eye click test. `docs/design.md` — GUI and layout.

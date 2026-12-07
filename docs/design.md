@@ -343,8 +343,9 @@ and exit with code 1.
     than one theme); color chips; role combos for **Background** and
     **Letter fill** (base, `None` by default) with color icons; **Transparent
     background**.
-  - **Layers**: a top-to-bottom list of paint layers (each with a visibility
-    checkbox, color swatch, and paint/role label), **Add / Dup / Remove / Up /
+  - **Layers**: a top-to-bottom list of paint layers (each with an eye
+    icon to hide or show it, a color swatch, and a paint/role label; hidden
+    layers are dimmed), **Add / Dup / Remove / Up /
     Down** buttons, and the selected-layer editor: paint-set combo, **Reset**,
     per-layer **Color** role combo, and the parameter form
     (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
@@ -395,6 +396,7 @@ src/textlogoroator/
   ui/main_window.py  MainWindow
   ui/settings.py     XDG data folder, RecentDirs
   ui/widgets/        FontPicker, ParamForm, PreviewWidget
+  assets/icons/      eye.svg, eye-off.svg (layer visibility)
   assets/themes/     sample.json (GUI startup theme)
 tests/
   fixtures/fonts/    Orbitron (Regular, Black), Audiowide (Regular): the only

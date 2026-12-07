@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QBrush, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -72,6 +72,7 @@ from textlogoroator.ui.widgets.preview import PreviewWidget
 DEFAULT_TEXT = "LOGO"
 PREVIEW_SUPERSAMPLE = 2
 RENDER_DEBOUNCE_MS = 150
+_HIDDEN_LAYER_COLOR = QColor("#A3ABB8")
 _RECIPE_FILTER = "Recipe Files (*.recipe.json *.json);;All Files (*)"
 _RENDER_ERRORS = (ThemeError, FontError, PaintError, RenderError, OSError)
 
@@ -508,10 +509,19 @@ class MainWindow(QMainWindow):
             item.setCheckState(Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked)
             if self._palette is not None and layer.role in self._palette.colors:
                 item.setIcon(_swatch_icon(self._palette.colors[layer.role]))
+            self._style_layer_item(item, layer.visible)
             self.layer_list.addItem(item)
         self.layer_list.setCurrentRow(self._layer_index_to_row(self._selected_layer))
         self.layer_list.blockSignals(False)
         self._update_layer_buttons()
+
+    def _style_layer_item(self, item: QListWidgetItem, visible: bool) -> None:
+        """Dim hidden layers. The app stylesheet draws the check box as an eye."""
+        font = item.font()
+        font.setItalic(not visible)
+        item.setFont(font)
+        item.setForeground(QBrush() if visible else QBrush(_HIDDEN_LAYER_COLOR))
+        item.setToolTip(f"Click the eye to {'hide' if visible else 'show'} this layer")
 
     def _update_layer_item(self, layer_index: int) -> None:
         item = self.layer_list.item(self._layer_index_to_row(layer_index))
@@ -569,6 +579,9 @@ class MainWindow(QMainWindow):
         visible = item.checkState() == Qt.CheckState.Checked
         if layer.visible != visible:
             layer.visible = visible
+            self.layer_list.blockSignals(True)
+            self._style_layer_item(item, visible)
+            self.layer_list.blockSignals(False)
             self.schedule_render()
 
     def _next_default_paint(self) -> str:
