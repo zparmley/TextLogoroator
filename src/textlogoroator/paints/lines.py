@@ -21,6 +21,7 @@ import dataclasses
 import math
 import re
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 
 from PIL import Image, ImageChops, ImageDraw
@@ -28,6 +29,9 @@ from PIL import Image, ImageChops, ImageDraw
 from textlogoroator.paints import Letters, register
 from textlogoroator.paints._grid import rotated_basis
 from textlogoroator.themes import PaintColors
+
+if TYPE_CHECKING:
+    from textlogoroator.gradient import Vary
 
 CAPS = ("butt", "square", "round", "pointed")
 _RUN = re.compile(rb"[^\x00]+")
@@ -73,7 +77,6 @@ class LinesStretchParams(LinesParams):
 
 
 Segment = tuple[float, float, float]  # (t across lines, s0, s1 along the line), canvas-centred
-Vary = Callable[[float, float], LinesParams]
 WidthAt = Callable[[float, float], float]  # (s, t) -> line thickness
 
 _TAPER_STEP = 8  # supersampled px between width samples along a tapered line
@@ -169,10 +172,7 @@ def segment_polygons(
     if width_at is None:
         r0 = r1 = params.width / 2
     else:
-        # The width only grows or only shrinks along a line, so the visible part is one piece.
-        stops = [s for s in _stops(s0, s1) if width_at(s, t) >= _MIN_WIDTH]
-        if len(stops) < 2:
-            return [], []
+        stops = _stops(s0, s1)
         s0, s1 = stops[0], stops[-1]
         half = {s: width_at(s, t) / 2 for s in stops}
         r0, r1 = half[s0], half[s1]
@@ -197,6 +197,20 @@ def segment_polygons(
             x, y = pt(s, 0)
             circles.append((x - r, y - r, x + r, y + r))
     return polygon, circles
+
+
+def visible_parts(segment: Segment, overhang: float, width_at: WidthAt) -> list[Segment]:
+    """Split a tapered segment, after overhang, where it is too thin to draw."""
+    t, s0, s1 = segment
+    if s1 + overhang <= s0 - overhang:
+        return []
+    parts: list[list[float]] = [[]]
+    for s in _stops(s0 - overhang, s1 + overhang):
+        if width_at(s, t) >= _MIN_WIDTH:
+            parts[-1].append(s)
+        elif parts[-1]:
+            parts.append([])
+    return [(t, part[0], part[-1]) for part in parts if len(part) > 1]
 
 
 class Lines:
@@ -228,8 +242,7 @@ class Lines:
             def width_at(s: float, t: float) -> float:
                 return vary(cx + s * u[0] + t * v[0], cy + s * u[1] + t * v[1]).width
 
-            # A gradient is at its ends in two of the corners.
-            widest = max(vary(x, y).width for x in (0, size[0]) for y in (0, size[1]))
+            widest = max(end.width for end in vary.ends)
             params = dataclasses.replace(params, width=widest)
         if params.width < _MIN_WIDTH / 2:
             return layer
@@ -242,6 +255,9 @@ class Lines:
             segments = [(k * params.spacing, -half, half) for k in range(-n, n + 1)]
         else:
             segments = self._segments(size, mask, params, letters, width_at)
+        if width_at is not None:
+            segments = [part for segment in segments for part in visible_parts(segment, params.overhang, width_at)]
+            params = dataclasses.replace(params, overhang=0.0)
         for segment in segments:
             polygon, circles = segment_polygons(segment, params, size, width_at)
             if polygon:

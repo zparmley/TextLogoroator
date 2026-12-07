@@ -16,9 +16,9 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
-restore a complete logo in the CLI and GUI. Layer gradients fade color,
+restore a complete logo in the CLI and GUI. Layer gradients (linear or radial) fade color,
 opacity, size, rotation and line width across the text. Repo is green:
-`uv run pytest` passes (333 passed, 0 failed).
+`uv run pytest` passes (347 passed, 0 failed).
 
 ### Living Docs
 
@@ -1021,3 +1021,49 @@ middle. The user asked for the change.
 - `src/textlogoroator/gradient.py`, `ui/widgets/gradient_editor.py` — Use it.
 - `tests/test_blend.py` — New.
 - `docs/design.md`, `docs/plans/gradients.md` — Color blending.
+
+## 2026-12-07.7 Radial gradients
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, paints, cli, gui, recipes, docs
+
+### Summary
+
+Layer gradients can now be radial, outward or inward, with a center that the
+user can move. The user chose this from **Saved for Later** in
+[docs/plans/gradients.md](docs/plans/gradients.md).
+
+### Outcomes
+
+- Radial gradients work for all paint sets and settings, in the GUI (**Shape** and
+  **Center**), the CLI (`gradient-shape=radial-out`) and recipes.
+- Renders without a gradient are byte-identical before and after.
+- Verification: `uv run pytest` passes (347 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-065**: A radial fade is a circle that reaches the farthest corner of the
+  text — Circles look natural, and the whole text is inside the fade.
+  (Rejected: an ellipse that fits the text)
+- **D-066**: The direction is part of `shape` (`radial-out`, `radial-in`) — The
+  GUI then shows the direction in one place. **Reverse** switches between them.
+
+### Findings
+
+- With a radial fade, the width along a line can shrink and then grow.
+  `paints/lines.py` therefore splits a stripe into its visible parts
+  (`visible_parts`).
+
+### Next Steps
+
+- Try the gradient controls by hand on macOS. Then choose the next idea from
+  **Saved for Later** in the plan.
+
+### Changelog
+
+- `src/textlogoroator/gradient.py` — `shape`, `center_x`, `center_y`; `Vary`.
+- `src/textlogoroator/paints/lines.py` — `visible_parts`.
+- `src/textlogoroator/recipes.py`, `cli.py`,
+  `ui/widgets/gradient_editor.py` — Radial settings.
+- `tests/test_gradient.py`, `tests/test_ui.py` — Radial tests.
+- `docs/design.md`, `docs/plans/gradients.md` — Radial gradients.

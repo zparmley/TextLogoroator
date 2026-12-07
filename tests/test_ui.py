@@ -589,3 +589,25 @@ def test_color_fade_controls(window, tmp_path, no_modal_dialogs):
     assert window.open_recipe(path)
     assert "no color 'gone'" in no_modal_dialogs[-1]
     assert window.refresh_preview()
+
+
+def test_radial_controls(window, tmp_path):
+    window.opacity_ramp.toggle.click()
+    editor = window.gradient_editor
+    assert not editor.angle_spin.isHidden() and editor._center_row.isHidden()
+    editor.shape_combo.setCurrentIndex(editor.shape_combo.findData("radial-out"))
+    assert editor.angle_spin.isHidden() and not editor._center_row.isHidden()
+    editor.center_spins["center_x"].setValue(25)
+    gradient = window.current_spec().layers[0].gradient
+    assert (gradient.shape, gradient.center_x, gradient.center_y) == ("radial-out", 25, 50)
+    assert window.refresh_preview()
+    editor.reverse_button.click()
+    assert window.current_spec().layers[0].gradient.shape == "radial-in"
+    assert editor.shape_combo.currentData() == "radial-in"
+    before = window.current_spec().layers
+    window.add_layer()  # a new layer has no gradient
+    assert editor.shape_combo.currentData() == "linear"
+    window.remove_layer()
+    assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
+    assert window.current_spec().layers == before and editor.shape_combo.currentData() == "radial-in"
+    assert "gradient-center-x=25" in window.cli_command()

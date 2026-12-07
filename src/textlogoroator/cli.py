@@ -142,7 +142,7 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     fields_by_name = {f.name: f for f in param_fields(paint_set)}
     role: str | None = None
     numbers: dict[str, float] = {}
-    gradient: dict[str, float] = {}
+    gradient: dict[str, Any] = {}
     ramps: dict[str, float] = {}
     to_role: str | None = None
     overrides: dict[str, Any] = {}
@@ -164,6 +164,9 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                     raise PaintError(f"role: expected FROM..TO, got {val!r}")
                 role = start.strip()
                 to_role = end.strip() or None
+                continue
+            if key == "gradient_shape":
+                gradient["shape"] = val
                 continue
             if key.removeprefix("gradient_") != key and key.removeprefix("gradient_") in SETTINGS:
                 try:
@@ -234,10 +237,12 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
         elif value != default:
             parts.append(f"{name}={_fmt(value)}")
     if layer.gradient is not None and layer.gradient.active:
+        if layer.gradient.radial:
+            parts.append(f"gradient-shape={layer.gradient.shape}")
         for name, default in SETTINGS.items():
             value = getattr(layer.gradient, name)
             if value != default:
-                parts.append(f"gradient-{name}={_fmt(value)}")
+                parts.append(f"gradient-{name.replace('_', '-')}={_fmt(value)}")
     params = layer.params if layer.params is not None else paint_set.Params()
     for f in param_fields(paint_set):
         if f.name in to:

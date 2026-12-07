@@ -33,7 +33,9 @@ To get two different fades, duplicate the layer.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `angle` | 0° | Direction. 0° runs left to right; 90° runs bottom to top (counter-clockwise, like the other angles). |
+| `shape` | `linear` | `linear`; `radial-out` (From at the center, To at the farthest corner of the text); or `radial-in` (the reverse). Radial fades are circles. |
+| `center_x`, `center_y` | 50 % | Radial: the center, from the left and the top of the text. |
+| `angle` | 0° | Linear: direction. 0° runs left to right; 90° runs bottom to top (counter-clockwise, like the other angles). |
 | `start` | 0 % | Where the fade begins, across the text. Before it, the value is From. |
 | `end` | 100 % | Where the fade finishes, across the text. After it, the value is To. |
 | `mid` | 50 % | Where the halfway value falls, between `start` and `end`. |
@@ -104,6 +106,7 @@ The gradient is saved with its layer.
 3. **Tapered line width** for `lines` and `lines-stretch`. (Done.)
 4. **Color fades** from one theme color to another. (Done. In `--layer`:
    `role=accent..text`.)
+5. **Radial gradients**. (Done.)
 
 ## Saved for Later
 
@@ -114,6 +117,5 @@ The gradient is saved with its layer.
     look.
   - **Stretch**: rows or lines move farther apart along the fade. This suits
     lines, but the fade must run across them.
-- **Radial gradients**.
 - **Per-letter gradients**, where the fade restarts on each letter.
 - **Handles on the preview**, to drag the gradient directly on the logo.

@@ -201,3 +201,68 @@ def test_taper_touches_letters_by_its_local_thickness():
 def test_tapered_lines_render(palette, layer):
     left, right, *_ = _halves(_alpha(palette, layer))
     assert left > 1.5 * right > 0
+
+
+RADIAL = Gradient(shape="radial-out")
+
+
+def test_radial_field():
+    out = GradientField(RADIAL, (100, 50, 300, 150))
+    assert out.at(200, 100) == 0 and out.at(100, 50) == pytest.approx(1) and out.at(300, 150) == pytest.approx(1)
+    assert out.at(200, 50) == pytest.approx(50 / (50 * 5**0.5))  # a circle, not an ellipse
+    inward = GradientField(Gradient(shape="radial-in"), (100, 50, 300, 150))
+    assert inward.at(200, 100) == 1 and inward.at(100, 50) == pytest.approx(0)
+    corner = GradientField(Gradient(shape="radial-out", center_x=0, center_y=100), (100, 50, 300, 150))
+    assert corner.at(100, 150) == 0 and corner.at(300, 50) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("size", [(200, 100), (1501, 703)])
+def test_radial_alpha_matches_field(size):
+    w, h = size
+    field = GradientField(Gradient(shape="radial-out", start=20, end=80), (20, 10, w - 20, h - 10))
+    mask = field.alpha(size, 100, 20)
+    assert mask.size == size
+    for x, y in ((0, 0), (w - 1, 0), (w - 1, h - 1), (w // 2, h // 2), (w // 4, h // 3)):
+        assert mask.getpixel((x, y)) == pytest.approx((100 - 80 * field.at(x + 0.5, y + 0.5)) * 2.55, abs=4)
+
+
+@pytest.mark.parametrize("paint", list(PAINT_SETS))
+def test_radial_fade_on_every_paint_set(palette, paint):
+    def middle_and_sides(shape):
+        image = _alpha(palette, f"{paint}:opacity=100..0,gradient-shape={shape}")
+        w, h = image.size
+        ink = [sum(i * n for i, n in enumerate(image.crop((a, 0, b, h)).histogram()))
+               for a, b in ((0, w // 4), (w // 4, 3 * w // 4), (3 * w // 4, w))]
+        return ink[1], ink[0] + ink[2]
+
+    middle_out, sides_out = middle_and_sides("radial-out")
+    middle_in, sides_in = middle_and_sides("radial-in")
+    assert middle_out / sides_out > 2 * middle_in / sides_in
+
+
+@pytest.mark.parametrize("kw", [{}, {"cap": "round"}])
+def test_radial_taper_can_vanish_in_the_middle(kw):
+    from textlogoroator.themes import PaintColors
+
+    mask = _bar_mask()
+    colors = PaintColors(background=(0, 0, 0), paint=(255, 0, 0), base=None)
+    for name in ("lines", "lines-stretch"):
+        paint_set = get_paint_set(name)
+        params = paint_set.Params(angle=0.0, spacing=1000.0, width=0.0, **kw)
+        vary = GradientField(dataclasses.replace(RADIAL, start=30), mask.getbbox()).vary(paint_set, params, {"width": 40})
+        alpha = paint_set.paint(mask.size, mask, colors, params, vary=vary).getchannel("A")
+        assert _columns(alpha, 120) == 0
+        assert _columns(alpha, 30) == pytest.approx(_columns(alpha, 209), abs=3) and _columns(alpha, 30) > 20
+
+
+def test_radial_layer_spec_and_recipe(palette, tmp_path):
+    layer = parse_layer_spec("dots:opacity=100..0,gradient-shape=radial-in,gradient-center-x=20,gradient-center-y=80")
+    assert layer.gradient == Gradient(shape="radial-in", center_x=20, center_y=80, to={"opacity": 0})
+    assert parse_layer_spec(format_layer_spec(layer, palette)) == dataclasses.replace(
+        layer, params=get_paint_set("dots").Params()
+    )
+    path = save_recipe(Recipe(text="x", palette=palette, layers=(layer,)), tmp_path / "r.recipe.json")
+    assert load_recipe(path).layers == (layer,)
+    for bad in ("gradient-shape=square", "gradient-center-x=101"):
+        with pytest.raises(PaintError):
+            parse_layer_spec(f"dots:opacity=100..0,{bad}")

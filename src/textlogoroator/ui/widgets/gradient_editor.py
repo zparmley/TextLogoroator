@@ -11,6 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from textlogoroator.blend import blend_steps
-from textlogoroator.gradient import SETTINGS, Gradient
+from textlogoroator.gradient import SETTINGS, SHAPES, Gradient
 
 _RAMP_ICON = Path(__file__).resolve().parents[2] / "assets" / "icons" / "ramp.svg"
 _FROM_COLOR = QColor("#E4ECFA")
@@ -242,13 +243,17 @@ class GradientBar(QWidget):
 
 
 class GradientEditor(QWidget):
-    """Where a layer's gradient runs: angle, **Reverse**, the bar, and exact percentages."""
+    """Where a layer's gradient runs: shape, **Reverse**, angle or center, the bar, and exact percentages."""
 
     changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._gradient = Gradient()
+        self.shape_combo = QComboBox()
+        for shape, label in zip(SHAPES, ("Linear", "Radial, outward", "Radial, inward"), strict=True):
+            self.shape_combo.addItem(label, shape)
+        self.shape_combo.currentIndexChanged.connect(lambda _index: self._update(shape=self.shape_combo.currentData()))
         self.angle_spin = QDoubleSpinBox()
         self.angle_spin.setRange(-360, 360)
         self.angle_spin.setDecimals(1)
@@ -264,12 +269,32 @@ class GradientEditor(QWidget):
         self.bar = GradientBar()
         self.bar.changed.connect(self._on_bar_changed)
 
-        angle_row = QHBoxLayout()
-        angle_row.addWidget(self.angle_spin, stretch=1)
-        angle_row.addWidget(self.reverse_button)
-        form = QFormLayout()
+        shape_row = QHBoxLayout()
+        shape_row.addWidget(self.shape_combo, stretch=1)
+        shape_row.addWidget(self.reverse_button)
+        self.center_spins: dict[str, QSpinBox] = {}
+        self._center_row = QWidget()
+        center_layout = QHBoxLayout(self._center_row)
+        center_layout.setContentsMargins(0, 0, 0, 0)
+        for name, prefix, tip in (
+            ("center_x", "X ", "Center across the text: 0% is the left edge"),
+            ("center_y", "Y ", "Center down the text: 0% is the top"),
+        ):
+            spin = QSpinBox()
+            spin.setRange(0, 100)
+            spin.setSingleStep(5)
+            spin.setPrefix(prefix)
+            spin.setSuffix("%")
+            spin.setKeyboardTracking(False)
+            spin.setToolTip(tip)
+            spin.valueChanged.connect(lambda value, name=name: self._update(**{name: float(value)}))
+            self.center_spins[name] = spin
+            center_layout.addWidget(spin, stretch=1)
+        form = self._form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.addRow("Angle", angle_row)
+        form.addRow("Shape", shape_row)
+        form.addRow("Angle", self.angle_spin)
+        form.addRow("Center", self._center_row)
 
         percents = QHBoxLayout()
         percents.setSpacing(4)
@@ -305,17 +330,21 @@ class GradientEditor(QWidget):
     def set_gradient(self, gradient: Gradient) -> None:
         """Show ``gradient``. Does not emit ``changed``."""
         self._gradient = gradient
-        values = {"start": gradient.start, "mid": gradient.mid, "end": gradient.end}
-        for spin in (self.angle_spin, *self.percent_spins.values()):
-            spin.blockSignals(True)
+        percent_spins = self.percent_spins | self.center_spins
+        editors = (self.shape_combo, self.angle_spin, *percent_spins.values())
+        for editor in editors:
+            editor.blockSignals(True)
+        self.shape_combo.setCurrentIndex(self.shape_combo.findData(gradient.shape))
         self.angle_spin.setValue(gradient.angle)
-        for name, value in values.items():
-            self.percent_spins[name].setValue(round(value))
-        for spin in (self.angle_spin, *self.percent_spins.values()):
-            spin.blockSignals(False)
+        for name, spin in percent_spins.items():
+            spin.setValue(round(getattr(gradient, name)))
+        for editor in editors:
+            editor.blockSignals(False)
+        self._form.setRowVisible(self.angle_spin, not gradient.radial)
+        self._form.setRowVisible(self._center_row, gradient.radial)
         self.bar.set_gradient(gradient)
 
-    def _update(self, **changes: float) -> None:
+    def _update(self, **changes: Any) -> None:
         g = dataclasses.replace(self._gradient, **changes)
         if g.start >= g.end:  # stop the edited handle just short of the other one
             g = dataclasses.replace(g, **({"start": max(0.0, g.end - 1)} if "start" in changes else {"end": min(100.0, g.start + 1)}))
@@ -323,6 +352,9 @@ class GradientEditor(QWidget):
         self.changed.emit()
 
     def _reverse(self) -> None:
+        if self._gradient.radial:
+            self._update(shape="radial-in" if self._gradient.shape == "radial-out" else "radial-out")
+            return
         angle = self._gradient.angle + 180
         self._update(angle=angle - 360 if angle > 180 else angle)
 

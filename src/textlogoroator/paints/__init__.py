@@ -20,7 +20,7 @@ A paint set is an object registered in ``PAINT_SETS``. Each paint set has:
   transparent canvas of ``size``. ``params`` lengths are already scaled.
   ``letters()`` returns one ``LetterMask`` per visible character (computed on
   first use); most paint sets ignore it. A paint set with ``gradient`` fields also
-  takes ``vary``: if given, ``vary(x, y)`` returns the params for a mark there.
+  takes ``vary`` (``gradient.Vary``): if given, ``vary(x, y)`` returns the params there.
 - ``needs_clip(params) -> bool``: ``True`` if the renderer must clip the
   layer to the letter mask; ``False`` if the paint set placed marks itself.
 """

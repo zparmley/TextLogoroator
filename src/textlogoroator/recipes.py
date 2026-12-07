@@ -141,7 +141,10 @@ def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     data["offset_y"] = layer.offset_y
     data["opacity"] = layer.opacity
     if layer.gradient is not None:
-        data["gradient"] = {name: getattr(layer.gradient, name) for name in SETTINGS} | {"to": dict(layer.gradient.to)}
+        data["gradient"] = {name: getattr(layer.gradient, name) for name in SETTINGS} | {
+            "shape": layer.gradient.shape,
+            "to": dict(layer.gradient.to),
+        }
         if layer.gradient.to_role is not None:
             data["gradient"]["to_role"] = layer.gradient.to_role
     data["params"] = {f.name: getattr(params, f.name) for f in param_fields(paint_set)}
@@ -253,7 +256,8 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
             settings = {key: _get(raw_gradient, key, float, default, inner) for key, default in SETTINGS.items()}
             to = _get(raw_gradient, "to", dict, {}, inner)
             to = {key: _typed(value, float, f"{inner}to.{key}") for key, value in to.items()}
-            gradient = Gradient(**settings, to=to, to_role=_get(raw_gradient, "to_role", str, prefix=inner))
+            shape = _get(raw_gradient, "shape", str, "linear", inner)
+            gradient = Gradient(**settings, shape=shape, to=to, to_role=_get(raw_gradient, "to_role", str, prefix=inner))
             validate_gradient(paint_set, gradient)
     except PaintError as exc:
         raise RecipeError(f"Recipe {label!r}: {exc}") from exc
