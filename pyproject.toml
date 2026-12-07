@@ -3,6 +3,8 @@ name = "textlogoroator"
 version = "0.1.0"
 description = "Generate stylized text logos painted with ImageThemeExtractor themes"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Zachary Parmley", email = "zachary.craig@gmail.com" }
 ]

@@ -714,17 +714,17 @@ def test_spacing_fade_starts_doubled(window):
 def test_bundled_themes_are_in_the_theme_list(window, tmp_path):
     combo = window.theme_name_combo
     own = combo.currentText()
-    for name, file in (("love_dark", "love_dark.json"), ("TblisiDinner", "tblisi_dinner_light.json")):
+    for name, file in (("love_dark", "love_dark.json"), ("ScorpionGlow", "ScorpionGlow.json")):
         combo.setCurrentText(name)
         assert window.current_palette().name == name
         assert window.theme_label.text() == file
         assert file in window.cli_command() and "--theme-name" not in window.cli_command()
     assert window.save_recipe(tmp_path / "r.recipe.json")
-    assert "bundled:tblisi_dinner_light.json" in (tmp_path / "r.recipe.json").read_text()
+    assert "bundled:ScorpionGlow.json" in (tmp_path / "r.recipe.json").read_text()
     combo.setCurrentText(own)  # the opened file stays in the list
     assert window.theme_label.text() == "sunset.json"
     assert window.open_recipe(tmp_path / "r.recipe.json")
-    assert combo.currentText() == window.current_palette().name == "TblisiDinner"
+    assert combo.currentText() == window.current_palette().name == "ScorpionGlow"
     names = [combo.itemText(i) for i in range(combo.count())]
     assert own in names and len(names) == len(set(names))
 

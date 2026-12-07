@@ -201,7 +201,7 @@ def save_recipe(recipe: Recipe, path: str | Path) -> Path:
 
 
 def _check_output(path: Path) -> None:
-    # A recipe from elsewhere must not overwrite arbitrary files.
+    # A recipe from elsewhere can overwrite a PNG, but must not overwrite other kinds of files.
     if path.suffix.lower() != ".png":
         raise RecipeError(f"Recipe 'output' must be a .png file, got {str(path)!r}")
 

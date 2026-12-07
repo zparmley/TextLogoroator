@@ -15,7 +15,7 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 `lines` and `lines-stretch` paint sets
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
-(`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
+(`"Family:Style"`) or font files; no fonts are in the package. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation, spacing and line width across the text. Repo is green:
 `uv run pytest` passes (439 passed, 0 failed). On macOS the GUI
@@ -23,11 +23,11 @@ runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Living Docs
 
-- [README.md](README.md) — Project overview, usage, and test command.
+- [README.md](README.md) — Project overview, install and run directions, license.
 - [docs/design.md](docs/design.md) — Design: rendering pipeline, multi-layer
   compositing, theme JSON format, role mapping, paint sets, fonts, recipes, CLI, GUI,
   package layout, testing.
-- [docs/plans/gradients.md](docs/plans/gradients.md) — Plan for layer gradients:
+- [docs/plans/gradients.md](docs/plans/gradients.md) — Layer gradients:
   design and stages (done).
 
 ### Active Open Questions
@@ -40,6 +40,8 @@ runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Next Steps
 
+- Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
+- Try the GUI and the tests on Linux and Windows.
 - Try the gradient controls and preview handles by hand on macOS. The plan in
   [docs/plans/gradients.md](docs/plans/gradients.md) is done.
 - Click through the GUI manually on macOS: font picker (type-to-search
@@ -1257,3 +1259,49 @@ icon instead of those of Python. The project's logos are in the README and a new
 - `src/textlogoroator/assets/` — `logo_light.png`, `logo_dark.png`.
 - `README.md` — Logo.
 - `docs/design.md` — Theme combo, app bundle, About window.
+
+## 2026-12-07.12 Audit for public release
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: docs, packaging
+
+### Summary
+
+Audited the files and git history before the repository becomes public. Added the
+MIT license, rewrote `README.md`, and corrected out-of-date documentation.
+
+### Outcomes
+
+- No secrets were found in the files or the git history.
+- The README has install and run directions that work in a new clone. Before, its
+  examples needed a theme file that a new user does not have.
+- The test fonts have their license files.
+- Verification: `uv run pytest` passes (439 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-076**: License the project under MIT — Chosen by the user. PySide6 (LGPL) is a
+  dependency and is not distributed with the project.
+- **D-077**: `LICENSE` uses the handle `zparmley`; `pyproject.toml` keeps the author's
+  name and email — The user accepts personal details in `pyproject.toml`.
+- **D-078**: Remove three bundled themes — The user's choice, before the repository
+  becomes public.
+
+### Findings
+
+- The CLI replaces any existing `.png` file that a recipe names as its `output`,
+  also outside the recipe's folder. The README now warns about this.
+
+### Next Steps
+
+- Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
+- Try the GUI and the tests on Linux and Windows.
+
+### Changelog
+
+- `LICENSE`, `tests/fixtures/fonts/OFL-*.txt` — New.
+- `README.md` — Rewritten. `pyproject.toml` — License.
+- `src/textlogoroator/assets/themes/` — Removed three themes; `tests/test_ui.py` uses
+  another one.
+- `docs/design.md`, `docs/plans/gradients.md` — Removed old plans and version notes.
+- `.gitignore` — Local files.

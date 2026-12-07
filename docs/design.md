@@ -1,7 +1,7 @@
 # TextLogoroator Design
 
-Status: v0.1, implemented in build session `2026-12-03.1`. Decisions referenced as
-`D-NNN` are recorded in [`BuildLog.md`](../BuildLog.md).
+This document describes the current version. The reasons for decisions are in
+[`BuildLog.md`](../BuildLog.md).
 
 ## Goal
 
@@ -105,21 +105,20 @@ The loader applies these rules:
   hold more than one theme if it was combined by hand.
 - **Order**: Keep the key order from the file. Python 3.7+ `json` keeps the
   order. ImageThemeExtractor writes keys in role order.
-- **Not supported in v0.1**: the `.py` export (loading it would need code
+- **Not supported**: the `.py` export (loading it would need code
   execution) and the `.css` export.
 
-### Role mapping for monotone paints
+### Role mapping
 
 | Logo element | Default key | Fallback when the key is missing |
 |---|---|---|
 | Background | `background` | first key in the palette |
-| Paint | `accent` | `text`, then the second key in the palette |
+| Paint | `accent` | `text`, then the first key that is not the background |
 | Base fill (off by default) | none | none |
 
 You can override each element with `--background-role`, `--paint-role` and
 `--base-role`. Each option takes any key in the palette, for example `surface`
-or `color_3`. Multi-tone paint sets will receive the whole `Palette` later, so
-the paint interface does not change.
+or `color_3`. Each layer can have its own color.
 
 ## Paint Sets
 
@@ -132,6 +131,7 @@ class PaintSet(Protocol):
     def paint(self, size: tuple[int, int], mask: Image.Image,
               colors: PaintColors, params: Any,
               letters: Callable[[], list[LetterMask]] | None = None,
+              vary: Vary | None = None,  # only passed when a param follows a gradient
               ) -> Image.Image: ...  # RGBA
     def needs_clip(self, params: Any) -> bool: ...  # renderer clips to the mask
 ```
@@ -141,7 +141,7 @@ CLI flags and the GUI widgets for each paint set are generated from its
 `Params` fields: name, type, default and an optional `metadata` range. Adding
 a paint set therefore needs no changes in the CLI or the GUI.
 
-### v0.1 paint sets (monotone)
+### Built-in paint sets
 
 **`dots`**: A grid of filled circles.
 
@@ -223,9 +223,6 @@ How segments are found (`paints/lines.py`):
   caps add a circle at each end) in canvas space.
 - `overhang` is measured along the line, not straight out from the letter
   edge. Ends past the canvas edge are cut off; increase `padding` to keep them.
-
-Planned later: multi-tone variants and combined sets (for example, dots with
-lines behind).
 
 ## Fonts
 
@@ -314,7 +311,7 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   font file is saved as the param `font_file`, with a relative path.
 - **Validation**: Unknown top-level keys are ignored. Unknown paint params,
   wrong types, newer schema versions and an `output` that is not `.png` are
-  errors. Saving over the recipe's own theme file is refused.
+  errors. The CLI replaces an existing PNG at `output` without asking. Saving over the recipe's own theme file is refused.
 
 ## CLI
 
@@ -413,7 +410,7 @@ logo and version.
   message in the preview, and export is disabled until the error is fixed.
 - **Rendering**: Each control change restarts a 150 ms single-shot `QTimer`.
   The preview renders at `supersample=2` on the GUI thread.
-- **Export PNG…** renders at the default `supersample` (4) and saves the PNG.
+- **Export PNG…** renders at `supersample` 4, or that of the opened recipe, and saves the PNG.
   The default name is the slugified text.
 - **Copy CLI Command** copies a POSIX-shell `textlogoroator render` command
   built by `cli.render_argv`. The command omits default values. The command
@@ -441,14 +438,15 @@ logo and version.
 src/textlogoroator/
   __init__.py        main() → cli.main
   cli.py             argparse subcommands
-  spec.py            LogoSpec, PaintColors
+  spec.py            LogoSpec, PaintLayer
   render.py          render_logo, text mask, compositing
   fonts.py           system font index, Family:Style resolution, default font
   recipes.py         Recipe, load_recipe, save_recipe
   blend.py           vivid color blending (OKLCH)
   gradient.py        Gradient, GradientField (layer settings that fade)
-  themes.py          Palette, load_theme, role resolution
+  themes.py          Palette, PaintColors, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
+  paints/_grid.py    grid and rotation helpers
   paints/dots.py
   paints/marks.py    crosses, hashes, stars, glyphs
   paints/lines.py    lines, lines-stretch (segments, overhang, caps)

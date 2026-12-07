@@ -57,6 +57,7 @@ class PaintSet(Protocol):
         colors: PaintColors,
         params: Any,
         letters: Letters | None = None,
+        # Also ``vary``, if any field has ``gradient`` metadata.
     ) -> Image.Image: ...
 
     def needs_clip(self, params: Any) -> bool: ...

@@ -1,6 +1,6 @@
-# Plan: Layer Gradients
+# Layer Gradients
 
-Status: done.
+Status: done. This started as a plan and now describes what was built.
 
 ## Goal
 
@@ -91,7 +91,7 @@ only when at least one toggle is on.
 - Start, midpoint and end are draggable handles.
 - **Reverse** flips the fade.
 - When a toggle is turned on, To starts at 0 % for opacity, half the current
-  size, or the current rotation + 90°, so that the effect shows at once.
+  size, double the current spacing, or the current rotation + 90°, so that the effect shows at once.
 
 ### CLI
 
@@ -110,8 +110,7 @@ The gradient is saved with its layer.
 
 ## Stages
 
-1. **Rendering, CLI and recipes.** (Done.) Then show sample images to the user before
-   stage 2, because the look is cheaper to change at that point.
+1. **Rendering, CLI and recipes.** (Done.)
 2. **GUI**: toggles, From → To fields, and the gradient bar. (Done. The bar also
    has Start, Mid and End number fields, for exact values and keyboard use.)
 3. **Tapered line width** for `lines` and `lines-stretch`. (Done.)
@@ -122,7 +121,3 @@ The gradient is saved with its layer.
 7. **Handles on the preview**, to drag the gradient directly on the logo. (Done.
    They show while the mouse is over the preview.)
 8. **Spacing**. (Done.) Marks thin out; lines spread apart.
-
-## Saved for Later
-
-Nothing is left from the original list.
