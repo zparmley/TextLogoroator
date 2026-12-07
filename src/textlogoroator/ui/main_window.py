@@ -13,7 +13,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from textlogoroator.cli import render_argv
 from textlogoroator.fonts import FontError, is_font_file, resolve_font
+from textlogoroator.gradient import Gradient, gradient_limits
 from textlogoroator.paints import PAINT_SETS, PaintError, font_fields, get_paint_set
 from textlogoroator.recipes import RECIPE_SUFFIX, Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, render_logo
@@ -68,6 +69,7 @@ from textlogoroator.ui.settings import (
     default_settings_path,
 )
 from textlogoroator.ui.widgets.font_picker import FontPicker
+from textlogoroator.ui.widgets.gradient_editor import GradientEditor, RampRow
 from textlogoroator.ui.widgets.param_form import FontField, ParamForm
 from textlogoroator.ui.widgets.preview import PreviewWidget
 
@@ -118,6 +120,25 @@ class SwatchStrip(QWidget):
             self.chips.append(chip)
 
 
+class _CurrentPageStack(QStackedWidget):
+    """A stack that is as tall as its current page, not its tallest page."""
+
+    def _fit(self, hint: QSize, page_hint: str) -> QSize:
+        page = self.currentWidget()
+        if page is not None:
+            hint.setHeight(getattr(page, page_hint)().height())
+        return hint
+
+    def sizeHint(self) -> QSize:
+        return self._fit(super().sizeHint(), "sizeHint")
+
+    def minimumSizeHint(self) -> QSize:
+        return self._fit(super().minimumSizeHint(), "minimumSizeHint")
+
+    def hasHeightForWidth(self) -> bool:
+        return False
+
+
 @dataclass
 class _LayerState:
     """Mutable GUI state for one paint layer."""
@@ -128,6 +149,7 @@ class _LayerState:
     offset_x: float = 0.0
     offset_y: float = 0.0
     opacity: float = 100.0
+    gradient: Gradient | None = None
     params_by_paint: dict[str, Any] = field(
         default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
     )
@@ -141,10 +163,19 @@ class _LayerState:
             offset_x=layer.offset_x,
             offset_y=layer.offset_y,
             opacity=layer.opacity,
+            gradient=layer.gradient,
         )
         if layer.params is not None:
             state.params_by_paint[layer.paint] = layer.params
         return state
+
+    def supported_gradient(self) -> Gradient | None:
+        """The gradient, without settings that the current paint set does not have."""
+        if self.gradient is None:
+            return None
+        limits = gradient_limits(PAINT_SETS[self.paint])
+        to = {name: value for name, value in self.gradient.to.items() if name in limits}
+        return dataclasses.replace(self.gradient, to=to) if to else None
 
     def to_paint_layer(self) -> PaintLayer:
         return PaintLayer(
@@ -155,6 +186,7 @@ class _LayerState:
             offset_x=self.offset_x,
             offset_y=self.offset_y,
             opacity=self.opacity,
+            gradient=self.supported_gradient(),
         )
 
     def clone(self) -> _LayerState:
@@ -165,6 +197,7 @@ class _LayerState:
             offset_x=self.offset_x,
             offset_y=self.offset_y,
             opacity=self.opacity,
+            gradient=self.gradient,
             params_by_paint=dict(self.params_by_paint),
         )
 
@@ -211,7 +244,7 @@ class MainWindow(QMainWindow):
         col.addWidget(self._build_theme_group())
         col.addWidget(self._build_paint_group())
         col.addStretch(1)
-        scroll = QScrollArea()
+        scroll = self._controls_scroll = QScrollArea()
         scroll.setWidget(controls)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -345,12 +378,14 @@ class MainWindow(QMainWindow):
         editor_form = QFormLayout()
         paint_row = QHBoxLayout()
         self.paint_set_combo = QComboBox()
-        self.param_stack = QStackedWidget()
+        self.param_stack = _CurrentPageStack()
+        self.param_stack.currentChanged.connect(lambda _index: self.param_stack.updateGeometry())
         self.param_forms: dict[str, ParamForm] = {}
         for name, paint_set in PAINT_SETS.items():
             self.paint_set_combo.addItem(name)
             form = ParamForm(paint_set)
             form.changed.connect(self._on_param_form_changed)
+            form.rampsChanged.connect(self._on_gradient_changed)
             for editor in form.editors.values():
                 if isinstance(editor, FontField):
                     picker = editor.picker
@@ -394,10 +429,23 @@ class MainWindow(QMainWindow):
         self.opacity_spin.setToolTip("Layer opacity: 100 % is solid, 0 % is invisible")
         self.opacity_spin.setKeyboardTracking(False)
         self.opacity_spin.valueChanged.connect(lambda value: self._on_layer_number_changed("opacity", float(value)))
-        editor_form.addRow("Opacity", self.opacity_spin)
+        opacity_to = QSpinBox()
+        opacity_to.setRange(0, 100)
+        opacity_to.setSingleStep(5)
+        opacity_to.setSuffix(" %")
+        opacity_to.setKeyboardTracking(False)
+        self.opacity_ramp = RampRow(self.opacity_spin, opacity_to, lambda value: 0 if value else 100)
+        self.opacity_ramp.changed.connect(self._on_gradient_changed)
+        editor_form.addRow("Opacity", self.opacity_ramp)
         layout.addLayout(editor_form)
 
         layout.addWidget(self.param_stack)
+
+        self.gradient_box = QGroupBox("Gradient")
+        self.gradient_editor = GradientEditor()
+        self.gradient_editor.changed.connect(self._on_gradient_changed)
+        QVBoxLayout(self.gradient_box).addWidget(self.gradient_editor)
+        layout.addWidget(self.gradient_box)
         self._refresh_layer_list()
         self._sync_layer_editor()
         return box
@@ -607,6 +655,7 @@ class MainWindow(QMainWindow):
             for name, spin in self.offset_spins.items():
                 spin.setValue(getattr(layer, name))
             self.opacity_spin.setValue(round(layer.opacity))
+            self._sync_gradient()
 
             self.paint_role_combo.blockSignals(True)
             if layer.role is not None:
@@ -616,6 +665,34 @@ class MainWindow(QMainWindow):
             self.paint_role_combo.blockSignals(False)
         finally:
             self._syncing_layer_ui = False
+
+    def _sync_gradient(self) -> None:
+        layer = self._current_layer()
+        gradient = layer.gradient or Gradient()
+        self.param_forms[layer.paint].set_ramps(gradient.to)
+        self.opacity_ramp.set_value(gradient.to.get("opacity"))
+        self.gradient_editor.set_gradient(gradient)
+        self.gradient_box.setVisible(layer.supported_gradient() is not None)
+
+    def _on_gradient_changed(self) -> None:
+        if self._syncing_layer_ui:
+            return
+        layer = self._current_layer()
+        # Keep fades of other paint sets, in case the user switches back.
+        limits = gradient_limits(PAINT_SETS[layer.paint])
+        old = layer.gradient.to if layer.gradient is not None else {}
+        to = {name: value for name, value in old.items() if name not in limits}
+        to |= self.param_forms[layer.paint].ramps()
+        opacity = self.opacity_ramp.value()
+        if opacity is not None:
+            to["opacity"] = opacity
+        layer.gradient = dataclasses.replace(self.gradient_editor.gradient(), to=to)
+        show = layer.supported_gradient() is not None
+        if show and self.gradient_box.isHidden():
+            # It opens below the toggle, maybe out of view. Wait for the new layout.
+            QTimer.singleShot(0, lambda: self._controls_scroll.ensureWidgetVisible(self.gradient_box))
+        self.gradient_box.setVisible(show)
+        self.schedule_render()
 
     def _on_layer_row_changed(self, row: int) -> None:
         if row < 0 or row >= len(self._layers):
@@ -719,6 +796,7 @@ class MainWindow(QMainWindow):
             form.blockSignals(True)
             form.set_params(layer.params_by_paint[name])
             form.blockSignals(False)
+            self._sync_gradient()
         finally:
             self._syncing_layer_ui = False
         self._update_layer_item(self._selected_layer)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw
@@ -16,7 +17,7 @@ class DotsParams:
     spacing: float = field(
         default=12.0, metadata={"unit": "px", "min": 1.0, "help": "Distance between dot centers"}
     )
-    radius: float = field(default=4.0, metadata={"unit": "px", "min": 0.5, "help": "Dot radius"})
+    radius: float = field(default=4.0, metadata={"unit": "px", "min": 0.0, "gradient": True, "help": "Dot radius"})
     angle: float = field(
         default=0.0, metadata={"unit": "deg", "min": -360.0, "max": 360.0, "help": "Grid rotation"}
     )
@@ -46,6 +47,7 @@ class Dots:
         colors: PaintColors,
         params: DotsParams,
         letters: Letters | None = None,
+        vary: Callable[[float, float], DotsParams] | None = None,
     ) -> Image.Image:
         w, h = size
         layer = Image.new("RGBA", size, (0, 0, 0, 0))
@@ -55,6 +57,10 @@ class Dots:
         check_center = params.placement == "center"
         px = mask.load()
         for x, y in grid_points(size, params.spacing, params.angle, params.stagger):
+            if vary is not None:
+                r = vary(x, y).radius
+            if r < 0.25:
+                continue
             if x < -r or y < -r or x > w + r or y > h + r:
                 continue
             if check_center:

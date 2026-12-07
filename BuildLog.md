@@ -16,8 +16,9 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
-restore a complete logo in the CLI and GUI. Repo is green:
-`uv run pytest` passes (201 passed, 0 failed).
+restore a complete logo in the CLI and GUI. Layer gradients fade opacity,
+size and rotation across the text. Repo is green:
+`uv run pytest` passes (244 passed, 0 failed).
 
 ### Living Docs
 
@@ -25,6 +26,8 @@ restore a complete logo in the CLI and GUI. Repo is green:
 - [docs/design.md](docs/design.md) — Design: rendering pipeline, multi-layer
   compositing, theme JSON format, role mapping, paint sets, fonts, recipes, CLI, GUI,
   package layout, testing.
+- [docs/plans/gradients.md](docs/plans/gradients.md) — Plan for layer gradients:
+  design, stages, and ideas saved for later.
 
 ### Active Open Questions
 
@@ -36,6 +39,8 @@ restore a complete logo in the CLI and GUI. Repo is green:
 
 ### Next Steps
 
+- Try the gradient controls by hand on macOS. Then choose the next idea from
+  **Saved for Later** in [docs/plans/gradients.md](docs/plans/gradients.md).
 - Click through the GUI manually on macOS: font picker (type-to-search
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
   offset, opacity, toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
@@ -789,3 +794,101 @@ Each layer has an opacity from 0 to 100 percent. The default is 100.
   `ui/main_window.py` — Opacity support.
 - `tests/test_opacity.py` — New. `tests/test_ui.py` — Opacity test.
 - `docs/design.md` — Opacity.
+
+## 2026-12-07.2 Layer gradients, stage 1
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, paints, cli, recipes, docs
+
+### Summary
+
+Planned layer gradients with the user and wrote the plan in
+[docs/plans/gradients.md](docs/plans/gradients.md), including ideas saved for
+later. Built stage 1: opacity, size and rotation can fade across the text, in
+the renderer, the CLI and recipes.
+
+### Outcomes
+
+- `--layer "dots:radius=6..1,opacity=100..20,gradient-angle=90"` works, and
+  recipes save gradients.
+- The GUI renders and keeps gradients from recipes, but cannot edit them yet.
+- Renders without a gradient are byte-identical before and after, for all seven
+  paint sets.
+- Verification: `uv run pytest` passes (240 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-052**: Each layer has at most one gradient, and several settings can
+  follow it — The user agreed; it keeps the GUI simple. (Rejected: one gradient
+  for each setting)
+- **D-053**: Density starts as a size gradient with even spacing; spacing
+  gradients are saved for later — The user's choice. Uneven spacing breaks the
+  grid alignment.
+- **D-054**: When `size` fades, line widths and the hash gap shrink in
+  proportion — Otherwise small marks become blobs.
+- **D-055**: The minimum `radius` and mark `size` are now 0, which draws
+  nothing — Marks can then fade from or to nothing.
+- **D-056**: Only `--layer` accepts `FROM..TO` — The single-layer options stay
+  plain numbers. **Copy CLI Command** uses `--layer` for gradients.
+
+### Next Steps
+
+- After the user approves the gradient samples, build stage 2 (GUI) of
+  [docs/plans/gradients.md](docs/plans/gradients.md).
+
+### Changelog
+
+- `docs/plans/gradients.md` — New: the plan.
+- `src/textlogoroator/gradient.py` — New: `Gradient`, `GradientField`.
+- `src/textlogoroator/spec.py` — `PaintLayer.gradient`.
+- `src/textlogoroator/paints/` — `gradient` and `scales_with` metadata; `dots`
+  and the mark paint sets take `vary`.
+- `src/textlogoroator/render.py`, `recipes.py`, `cli.py`,
+  `ui/main_window.py` — Gradient support.
+- `tests/test_gradient.py` — New. `tests/test_ui.py` — Recipe gradient test.
+- `docs/design.md` — Gradients in the CLI, recipes and package layout.
+
+## 2026-12-07.3 Layer gradients, stage 2 (GUI)
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: gui, assets, docs
+
+### Summary
+
+The user approved the gradient samples. Built stage 2 of
+[docs/plans/gradients.md](docs/plans/gradients.md): the GUI controls.
+
+### Outcomes
+
+- A ramp button beside opacity, radius, size and rotation turns the setting into
+  From → To. A **Gradient** section then shows the angle, **Reverse**, and a bar
+  with draggable start, midpoint and end handles.
+- Tests drag the handles with simulated mouse events. Offscreen GUI screenshots
+  look correct at window heights of 780 and 1200 px.
+- Verification: `uv run pytest` passes (244 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-057**: The gradient bar also has Start, Mid and End number fields — They
+  give exact values and keyboard access.
+- **D-058**: Fades of settings that the current paint set does not have are kept
+  in the GUI, but not rendered or saved — Switching paint sets back restores
+  them, as it does for other paint options.
+- **D-059**: **Reset** also turns off the fades of paint options, but not the
+  opacity fade — Opacity is a layer setting, not a paint option.
+
+### Next Steps
+
+- Try the gradient controls by hand on macOS. Then choose the next idea from
+  **Saved for Later** in the plan.
+
+### Changelog
+
+- `src/textlogoroator/ui/widgets/gradient_editor.py` — New: `RampRow`,
+  `GradientBar`, `GradientEditor`.
+- `src/textlogoroator/ui/widgets/param_form.py` — Ramp rows.
+- `src/textlogoroator/ui/main_window.py` — Gradient section; the option panel is
+  now only as tall as the current paint set needs.
+- `src/textlogoroator/assets/icons/ramp.svg` — New.
+- `tests/test_ui.py` — Gradient control tests.
+- `docs/design.md`, `docs/plans/gradients.md` — GUI and status.

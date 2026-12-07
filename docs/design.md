@@ -307,6 +307,8 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   as `bundled:sample.json`.
 - **Font**: `font` is `"Family[:Style]"`; `font_file` is a path. The default
   font is saved by name.
+- **Gradients**: a layer can have `"gradient": {"angle": 0, "start": 0, "end": 100,
+  "mid": 50, "to": {"opacity": 20}}`. `to` holds the To value of each setting.
 - **Layers** are in bottom-to-top order and include hidden layers. A `glyphs`
   font file is saved as the param `font_file`, with a relative path.
 - **Validation**: Unknown top-level keys are ignored. Unknown paint params,
@@ -342,6 +344,10 @@ textlogoroator paints       # list paint sets and their params
   `offset_x=` and `offset_y=`.
 - `--opacity N`: Paint layer opacity, 0 to 100 percent. In `--layer`, use
   `opacity=`.
+- **Gradients**: in `--layer`, `FROM..TO` makes a setting fade across the text,
+  for example `radius=6..1` or `opacity=100..20`. `gradient-angle`,
+  `gradient-start`, `gradient-end` and `gradient-mid` adjust the fade. See the
+  [gradients plan](plans/gradients.md).
 - `--layer SPEC`: Repeatable paint layer (`PAINT[:key=value,...]`, for example
   `--layer lines:role=text,angle=30 --layer dots:role=accent,stagger=true`),
   composited bottom to top. Cannot be combined with `--paint`, `--paint-role`,
@@ -384,7 +390,9 @@ and exit with code 1.
     icon to hide or show it, a color swatch, and a paint/role label; hidden
     layers are dimmed), **Add / Dup / Remove / Up /
     Down** buttons, and the selected-layer editor: paint-set combo, **Reset**,
-    per-layer **Color** role combo, X/Y **Offset**, **Opacity**, and the parameter form
+    per-layer **Color** role combo, X/Y **Offset**, **Opacity**, a **Gradient** section (shown
+    when a ramp button makes a setting fade From → To; see the
+    [gradients plan](plans/gradients.md)), and the parameter form
     (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
     Adding a layer picks an unused paint set and the next distinct theme role
     (`themes.next_layer_role`).
@@ -425,6 +433,7 @@ src/textlogoroator/
   render.py          render_logo, text mask, compositing
   fonts.py           system font index, Family:Style resolution, default font
   recipes.py         Recipe, load_recipe, save_recipe
+  gradient.py        Gradient, GradientField (layer settings that fade)
   themes.py          Palette, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
   paints/dots.py
@@ -433,8 +442,8 @@ src/textlogoroator/
   ui/__init__.py     GUI main(), app stylesheet
   ui/main_window.py  MainWindow
   ui/settings.py     XDG data folder, RecentDirs
-  ui/widgets/        FontPicker, ParamForm, PreviewWidget
-  assets/icons/      eye.svg, eye-off.svg (layer visibility)
+  ui/widgets/        FontPicker, GradientEditor, ParamForm, PreviewWidget
+  assets/icons/      eye.svg, eye-off.svg (layer visibility), ramp.svg (gradients)
   assets/themes/     sample.json (GUI startup theme)
 tests/
   fixtures/fonts/    Orbitron (Regular, Black), Audiowide (Regular): the only

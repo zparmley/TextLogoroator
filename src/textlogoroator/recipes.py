@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from textlogoroator.fonts import is_font_file, resolve_font
+from textlogoroator.gradient import SETTINGS, Gradient, validate_gradient
 from textlogoroator.paints import PaintError, font_fields, get_paint_set, param_fields, validate_params
 from textlogoroator.spec import DEFAULT_PADDING, DEFAULT_SIZE, DEFAULT_SUPERSAMPLE, LogoSpec, PaintLayer
 from textlogoroator.themes import Palette, ThemeError, bundled_sample_theme, load_theme, parse_themes
@@ -128,6 +129,8 @@ def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     params = layer.params if layer.params is not None else paint_set.Params()
     try:
         validate_params(paint_set, params)
+        if layer.gradient is not None:
+            validate_gradient(paint_set, layer.gradient)
     except PaintError as exc:
         raise RecipeError(str(exc)) from exc
     data: dict[str, Any] = {"paint": layer.paint}
@@ -137,6 +140,8 @@ def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     data["offset_x"] = layer.offset_x
     data["offset_y"] = layer.offset_y
     data["opacity"] = layer.opacity
+    if layer.gradient is not None:
+        data["gradient"] = {name: getattr(layer.gradient, name) for name in SETTINGS} | {"to": dict(layer.gradient.to)}
     data["params"] = {f.name: getattr(params, f.name) for f in param_fields(paint_set)}
     for f in font_fields(paint_set):  # as for the logo's font: a path goes in "<name>_file"
         if is_font_file(getattr(params, f.name)):
@@ -239,6 +244,15 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
             values[key] = _typed(value, kinds[key], f"{prefix}params.{key}")
         params = paint_set.Params(**values)
         validate_params(paint_set, params)
+        gradient = None
+        raw_gradient = _get(data, "gradient", dict, prefix=prefix)
+        if raw_gradient is not None:
+            inner = f"{prefix}gradient."
+            settings = {key: _get(raw_gradient, key, float, default, inner) for key, default in SETTINGS.items()}
+            to = _get(raw_gradient, "to", dict, {}, inner)
+            to = {key: _typed(value, float, f"{inner}to.{key}") for key, value in to.items()}
+            gradient = Gradient(**settings, to=to)
+            validate_gradient(paint_set, gradient)
     except PaintError as exc:
         raise RecipeError(f"Recipe {label!r}: {exc}") from exc
     opacity = _get(data, "opacity", float, 100.0, prefix)
@@ -252,6 +266,7 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
         offset_x=_get(data, "offset_x", float, 0.0, prefix),
         offset_y=_get(data, "offset_y", float, 0.0, prefix),
         opacity=opacity,
+        gradient=gradient,
     )
 
 

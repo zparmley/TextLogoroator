@@ -431,3 +431,124 @@ def test_layer_opacity(window, tmp_path):
     assert [layer.opacity for layer in before] == [100, 35, 35]
     assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
     assert window.current_spec().layers == before
+
+
+def test_recipe_gradient_survives_gui(window, tmp_path):
+    from textlogoroator.cli import parse_layer_spec
+    from textlogoroator.recipes import load_recipe
+
+    path = window.save_recipe(tmp_path / "r.recipe.json")
+    data = json.loads(path.read_text())
+    data["layers"][0]["gradient"] = {"angle": 90, "to": {"radius": 1, "opacity": 10}}
+    path.write_text(json.dumps(data))
+    assert window.open_recipe(path)
+    layers = window.current_spec().layers
+    assert layers == load_recipe(path).layers
+    spec_text = window.cli_command()
+    assert "radius=4..1" in spec_text and "opacity=100..10" in spec_text
+    assert parse_layer_spec("dots:opacity=100..10").gradient.to == {"opacity": 10}
+    window.paint_set_combo.setCurrentText("lines")  # lines have no radius
+    assert window.current_spec().layers[0].gradient.to == {"opacity": 10}
+    assert window.refresh_preview()
+    window.paint_set_combo.setCurrentText("dots")
+    assert window.current_spec().layers == layers
+
+
+def test_gradient_controls(window, tmp_path):
+    form = window.current_param_form()
+    row = form.ramp_rows["radius"]
+    assert window.gradient_box.isHidden() and row.to_spin.isHidden()
+    row.toggle.click()
+    assert not window.gradient_box.isHidden() and not row.to_spin.isHidden()
+    assert window.current_spec().layers[0].gradient.to == {"radius": 2.0}  # half of 4
+    row.to_spin.setValue(0.5)
+    form.editors["radius"].setValue(6)
+    window.opacity_ramp.toggle.click()
+    editor = window.gradient_editor
+    editor.angle_spin.setValue(90)
+    editor.percent_spins["mid"].setValue(30)
+    layer = window.current_spec().layers[0]
+    assert layer.params.radius == 6 and layer.opacity == 100
+    assert layer.gradient.to == {"radius": 0.5, "opacity": 0} and (layer.gradient.angle, layer.gradient.mid) == (90, 30)
+    assert window.refresh_preview()
+
+    editor.reverse_button.click()
+    assert window.current_spec().layers[0].gradient.angle == -90
+    editor.reverse_button.click()
+    assert window.current_spec().layers[0].gradient.angle == 90
+
+    # Each layer has its own gradient, and duplicates copy it.
+    window.duplicate_layer()
+    window.opacity_ramp.toggle.click()
+    first, second = window.current_spec().layers
+    assert first == layer and second.gradient.to == {"radius": 0.5}
+    window.layer_list.setCurrentRow(1)
+    assert window.opacity_ramp.value() == 0 and editor.percent_spins["mid"].value() == 30
+
+    before = window.current_spec().layers
+    assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
+    assert window.current_spec().layers == before
+
+    # A paint set without the setting hides it; switching back restores it.
+    window.paint_set_combo.setCurrentText("lines")
+    assert window.gradient_box.isHidden() and window.current_spec().layers[1].gradient is None
+    window.opacity_ramp.toggle.click()
+    assert window.current_spec().layers[1].gradient.to == {"opacity": 0}
+    window.paint_set_combo.setCurrentText("dots")
+    assert window.current_spec().layers[1].gradient.to == {"radius": 0.5, "opacity": 0}
+
+    window.reset_params_button.click()
+    assert window.current_spec().layers[1].gradient.to == {"opacity": 0}
+    window.opacity_ramp.toggle.click()
+    assert window.gradient_box.isHidden() and window.current_spec().layers[1].gradient is None
+
+
+def test_rotation_ramp_starts_turned(window):
+    window.add_layer("crosses")
+    window.current_param_form().ramp_rows["rotation"].toggle.click()
+    assert window.current_spec().layers[1].gradient.to == {"rotation": 90}
+
+
+def test_gradient_start_and_end_cannot_cross(window):
+    window.opacity_ramp.toggle.click()
+    spins = window.gradient_editor.percent_spins
+    spins["end"].setValue(40)
+    spins["start"].setValue(70)
+    assert (spins["start"].value(), spins["end"].value()) == (39, 40)
+    spins["end"].setValue(0)
+    assert (spins["start"].value(), spins["end"].value()) == (39, 40)
+    spins["start"].setValue(0)
+    spins["end"].setValue(0)
+    assert (spins["start"].value(), spins["end"].value()) == (0, 1)
+    assert window.refresh_preview()
+
+
+def test_gradient_bar_dragging(window, qapp):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window.opacity_ramp.toggle.click()
+    window.show()
+    qapp.processEvents()
+    bar = window.gradient_editor.bar
+
+    def drag(name, percent):
+        start = bar.handle_pos(name).toPoint()
+        end = QPoint(round(bar._percent_x(percent)), start.y())
+        QTest.mousePress(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+        QTest.mouseMove(bar, end)
+        QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+
+    def gradient():
+        return window.current_spec().layers[0].gradient
+
+    drag("start", 20)
+    drag("end", 80)
+    drag("mid", 35)
+    assert gradient().start == pytest.approx(20, abs=1) and gradient().end == pytest.approx(80, abs=1)
+    assert gradient().mid == pytest.approx(25, abs=2)  # 35 % of the bar is a quarter of the way from 20 to 80
+    assert gradient().to == {"opacity": 0}
+    drag("start", 95)
+    assert gradient().start == gradient().end - 1
+    QTest.mouseDClick(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, bar.handle_pos("mid").toPoint())
+    assert gradient().mid == 50

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from textlogoroator.fonts import FontError, default_font, font_families, system_font_dirs, system_fonts
+from textlogoroator.gradient import SETTINGS, Gradient, gradient_limits, validate_gradient
 from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
 from textlogoroator.recipes import Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, render_logo
@@ -89,7 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--layer",
         action="append",
         metavar="SPEC",
-        help="Paint layer 'PAINT[:key=value,...]' (bottom-to-top, repeatable; overrides --paint)",
+        help="Paint layer 'PAINT[:key=value,...]' (bottom-to-top, repeatable; overrides --paint). "
+        "A value FROM..TO, such as opacity=100..20, makes a gradient",
     )
     render.add_argument("--supersample", type=int, help=f"Drawing scale for anti-aliasing (default: {DEFAULT_SUPERSAMPLE})")
     _add_paint_params(render)
@@ -140,6 +142,8 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     fields_by_name = {f.name: f for f in param_fields(paint_set)}
     role: str | None = None
     numbers: dict[str, float] = {}
+    gradient: dict[str, float] = {}
+    ramps: dict[str, float] = {}
     overrides: dict[str, Any] = {}
     if sep and rest.strip():
         for item in _split_layer_options(rest):
@@ -156,6 +160,22 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                     raise PaintError("Layer option 'role' must not be empty")
                 role = val
                 continue
+            if key.removeprefix("gradient_") != key and key.removeprefix("gradient_") in SETTINGS:
+                try:
+                    gradient[key.removeprefix("gradient_")] = float(val)
+                except ValueError:
+                    raise PaintError(f"{key}: expected number, got {val!r}") from None
+                continue
+            is_number = key in _LAYER_NUMBERS or (key in fields_by_name and fields_by_name[key].type == "float")
+            if is_number and ".." in val:
+                if key not in gradient_limits(paint_set):
+                    supported = ", ".join(gradient_limits(paint_set))
+                    raise PaintError(f"{paint_set.name}.{key} cannot follow a gradient; supported: {supported}")
+                val, _, end = val.partition("..")
+                try:
+                    ramps[key] = float(end)
+                except ValueError:
+                    raise PaintError(f"{key}: expected FROM..TO, got {raw_val.strip()!r}") from None
             if key in _LAYER_NUMBERS:
                 try:
                     numbers[key] = float(val)
@@ -183,7 +203,12 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                 overrides[f.name] = val
     params = paint_set.Params(**overrides)
     validate_params(paint_set, params)
-    return PaintLayer(paint=paint_set.name, params=params, role=role, **numbers)
+    if gradient and not ramps:
+        raise PaintError("Gradient options need a setting with a range, for example opacity=100..20")
+    layer_gradient = Gradient(**gradient, to=ramps) if ramps else None
+    if layer_gradient is not None:
+        validate_gradient(paint_set, layer_gradient)
+    return PaintLayer(paint=paint_set.name, params=params, role=role, gradient=layer_gradient, **numbers)
 
 
 def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str | None = None) -> str:
@@ -193,11 +218,26 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
     parts: list[str] = []
     if layer.role is not None and layer.role != default_paint:
         parts.append(f"role={_escape_layer_value(layer.role)}")
-    parts += [f"{name}={_fmt(getattr(layer, name))}" for name, default in _LAYER_NUMBERS.items() if getattr(layer, name) != default]
+    to = layer.gradient.to if layer.gradient is not None else {}
+    for name, default in _LAYER_NUMBERS.items():
+        value = getattr(layer, name)
+        if name in to:
+            parts.append(f"{name}={_fmt(value)}..{_fmt(to[name])}")
+        elif value != default:
+            parts.append(f"{name}={_fmt(value)}")
+    if layer.gradient is not None and to:
+        for name, default in SETTINGS.items():
+            value = getattr(layer.gradient, name)
+            if value != default:
+                parts.append(f"gradient-{name}={_fmt(value)}")
+    params = layer.params if layer.params is not None else paint_set.Params()
+    for f in param_fields(paint_set):
+        if f.name in to:
+            parts.append(f"{f.name}={_fmt(getattr(params, f.name))}..{_fmt(to[f.name])}")
     if layer.params is not None:
         for f in param_fields(paint_set):
             value = getattr(layer.params, f.name)
-            if value == f.default:
+            if value == f.default or f.name in to:
                 continue
             if isinstance(value, bool):
                 parts.append(f"{f.name}={'true' if value else 'false'}")
@@ -229,7 +269,9 @@ def render_argv(
         argv.append("--transparent")
 
     visible_layers = tuple(layer for layer in spec.effective_layers() if layer.visible)
-    if len(visible_layers) == 1:
+    # Only --layer can express a gradient.
+    has_gradient = any(layer.gradient is not None and layer.gradient.to for layer in visible_layers)
+    if len(visible_layers) == 1 and not has_gradient:
         layer = visible_layers[0]
         _, default_paint = default_role_keys(spec.palette, spec.background_role)
         if layer.role is not None and layer.role != default_paint:
@@ -291,6 +333,19 @@ def _paint_params(parser: argparse.ArgumentParser, args: argparse.Namespace, lay
     return paint_set.Params(**overrides)
 
 
+def _gradient_from_args(args: argparse.Namespace, layer: PaintLayer) -> Gradient | None:
+    """``layer``'s gradient, without the settings that the passed options replace."""
+    if layer.gradient is None:
+        return None
+    paint_set = get_paint_set(layer.paint)
+    replaced = {name for name in _LAYER_NUMBERS if getattr(args, name) is not None}
+    for f in param_fields(paint_set):
+        if getattr(args, _param_dest(layer.paint, f.name)) is not None or args.paint not in (None, layer.paint):
+            replaced.add(f.name)
+    to = {name: value for name, value in layer.gradient.to.items() if name not in replaced}
+    return dataclasses.replace(layer.gradient, to=to) if to else None
+
+
 def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Recipe:
     """Apply the options that were passed on top of ``--recipe``, or on top of the defaults."""
     if args.recipe is None:
@@ -331,6 +386,7 @@ def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace)
                 paint=args.paint or layer.paint,
                 params=_paint_params(parser, args, layer),
                 role=args.paint_role if args.paint_role is not None else layer.role,
+                gradient=_gradient_from_args(args, layer),
                 **numbers,
             ),
         )

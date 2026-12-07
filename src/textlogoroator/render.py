@@ -10,7 +10,8 @@ from functools import cache
 from PIL import Image, ImageChops, ImageDraw
 
 from textlogoroator.fonts import load_font
-from textlogoroator.paints import LetterMask, font_fields, get_paint_set, scale_params, validate_params
+from textlogoroator.gradient import GradientField, validate_gradient
+from textlogoroator.paints import LetterMask, font_fields, get_paint_set, param_fields, scale_params, validate_params
 from textlogoroator.spec import LogoSpec
 from textlogoroator.themes import resolve_colors
 
@@ -102,6 +103,8 @@ def render_logo(spec: LogoSpec) -> Image.Image:
             raise RenderError("Layer offsets must be finite numbers")
         if not 0 <= layer.opacity <= 100:
             raise RenderError(f"Layer opacity must be from 0 to 100, got {layer.opacity:g}")
+        if layer.gradient is not None:
+            validate_gradient(paint_set, layer.gradient)
         layer_colors = resolve_colors(spec.palette, spec.background_role, layer.role, spec.base_role)
         if layer.visible:
             resolved_layers.append((layer, paint_set, params, layer_colors))
@@ -125,10 +128,23 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         if spec.font is not None:
             inherit = {f.name: spec.font for f in font_fields(paint_set) if not getattr(params, f.name)}
             params = dataclasses.replace(params, **inherit)
-        painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss), letters)
+        scaled = scale_params(paint_set, params, ss)
+        field, ramps, extra = None, {}, {}
+        if layer.gradient is not None and layer.gradient.to:
+            field = GradientField(layer.gradient, mask.getbbox() or (0, 0, *canvas))
+            ramps = dict(layer.gradient.to)
+        opacity_to = ramps.pop("opacity", None)
+        if ramps:
+            lengths = {f.name for f in param_fields(paint_set) if f.metadata.get("unit") == "px"}
+            ramps = {name: value * ss if name in lengths else value for name, value in ramps.items()}
+            extra["vary"] = field.vary(paint_set, scaled, ramps)
+        painted = paint_set.paint(canvas, mask, layer_colors, scaled, letters, **extra)
         if paint_set.needs_clip(params):
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
-        if layer.opacity < 100:
+        if opacity_to is not None:
+            fade = field.alpha(canvas, layer.opacity, opacity_to)
+            painted.putalpha(ImageChops.multiply(painted.getchannel("A"), fade))
+        elif layer.opacity < 100:
             factor = layer.opacity / 100
             painted.putalpha(painted.getchannel("A").point(lambda a, k=factor: round(a * k)))
         shift = (round(layer.offset_x * ss), round(layer.offset_y * ss))

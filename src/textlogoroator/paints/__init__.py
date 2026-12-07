@@ -12,11 +12,15 @@ A paint set is an object registered in ``PAINT_SETS``. Each paint set has:
     ``nonempty`` ``True`` if a ``str`` field must not be blank.
     ``font``    ``True`` for a font name or font file path. The renderer replaces
                 an empty value with the logo's font.
+    ``gradient`` ``True`` if a ``float`` field can follow a layer gradient.
+    ``scales_with`` name of a length field; when that field follows a gradient,
+                this one changes in proportion.
     ``help``    one-line description for CLI help and GUI tooltips.
 - ``paint(size, mask, colors, params, letters) -> RGBA Image``: draws the pattern on a
   transparent canvas of ``size``. ``params`` lengths are already scaled.
   ``letters()`` returns one ``LetterMask`` per visible character (computed on
-  first use); most paint sets ignore it.
+  first use); most paint sets ignore it. A paint set with ``gradient`` fields also
+  takes ``vary``: if given, ``vary(x, y)`` returns the params for a mark there.
 - ``needs_clip(params) -> bool``: ``True`` if the renderer must clip the
   layer to the letter mask; ``False`` if the paint set placed marks itself.
 """

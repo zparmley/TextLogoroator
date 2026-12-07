@@ -1,0 +1,113 @@
+# Plan: Layer Gradients
+
+Status: done, except [Saved for Later](#saved-for-later).
+
+## Goal
+
+Let layer settings change gradually across the text: for example, dots that
+grow from left to right, or a layer that fades out. Keep the GUI simple for
+users who do not use gradients.
+
+## Design
+
+Two ideas are separate:
+
+- **Where the fade runs**: the gradient. Each layer has at most one.
+- **Which settings follow it**: each setting that follows the gradient has a
+  From value and a To value. The setting's normal value is the From value.
+
+To get two different fades, duplicate the layer.
+
+### Settings that can follow a gradient
+
+| Setting | Paint sets |
+|---|---|
+| `opacity` | All |
+| `radius` | `dots` |
+| `size` | `crosses`, `hashes`, `stars`, `glyphs` |
+| `rotation` | `crosses`, `hashes`, `stars`, `glyphs` |
+
+### Gradient settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `angle` | 0° | Direction. 0° runs left to right; 90° runs bottom to top (counter-clockwise, like the other angles). |
+| `start` | 0 % | Where the fade begins, across the text. Before it, the value is From. |
+| `end` | 100 % | Where the fade finishes, across the text. After it, the value is To. |
+| `mid` | 50 % | Where the halfway value falls, between `start` and `end`. |
+
+### Behavior
+
+- **Range**: `start` and `end` are measured across the text, without padding.
+  A fade still fits when the text or font changes.
+- **Midpoint**: 50 % is an even fade. Other values bend the fade smoothly, with
+  no hard break.
+- **Shrinking to nothing**: `size` and `radius` can fade to 0.
+- **Whole marks**: each mark takes its size and rotation from its center, so
+  shapes do not distort. Opacity fades smoothly through marks.
+- **Line thickness**: when `size` fades, the line widths in `crosses` and
+  `hashes` shrink with the mark. The largest mark has the set width.
+- **Offset**: the gradient moves with the layer, so a duplicated drop shadow
+  fades in the same way.
+- **Compatibility**: existing recipes, and logos without a gradient, render
+  exactly as before.
+
+### GUI
+
+Each supported setting has a small toggle (◢). The **Gradient** section shows
+only when at least one toggle is on.
+
+```
+ Radius    [ 2 px ] → [ 7 px ]   [◢]   ◢ on: From → To
+ Opacity   [ 100% ] → [ 20%  ]   [◢]
+ Rotation  [ 0°   ]              [◿]   ◿ off: one value
+
+ ┌ Gradient ──────────────────────────────┐
+ │ Angle [90°]                   [Reverse]│
+ │ ░░░░░▒▒▒▒▒▒▒▓▓▓▓▓▓▓████████████        │
+ │ ▲start      ◆midpoint          ▲end    │
+ └────────────────────────────────────────┘
+```
+
+- Start, midpoint and end are draggable handles.
+- **Reverse** flips the fade.
+- When a toggle is turned on, To starts at 0 % for opacity, half the current
+  size, or the current rotation + 90°, so that the effect shows at once.
+
+### CLI
+
+In `--layer`, a range is two values with two dots between them:
+
+```
+--layer "dots:radius=2..7,opacity=100..20,gradient-angle=90,gradient-mid=40"
+```
+
+The single-layer options (`--opacity`, `--dots-radius`, ...) take only one
+value. With `--recipe`, they replace the fade of that setting.
+
+### Recipes
+
+The gradient is saved with its layer.
+
+## Stages
+
+1. **Rendering, CLI and recipes.** (Done.) Then show sample images to the user before
+   stage 2, because the look is cheaper to change at that point.
+2. **GUI**: toggles, From → To fields, and the gradient bar. (Done. The bar also
+   has Start, Mid and End number fields, for exact values and keyboard use.)
+
+## Saved for Later
+
+- **Tapered line width** for `lines` and `lines-stretch`. Until then, these
+  paint sets support only the opacity fade. This needs new drawing code.
+- **Spacing**. When spacing changes across a grid, rows and columns no longer
+  line up. The user chose to start with size instead (the halftone look:
+  even spacing, marks that grow or shrink). Two approaches remain:
+  - **Thin out**: drop more and more marks along the fade, for a dissolving
+    look.
+  - **Stretch**: rows or lines move farther apart along the fade. This suits
+    lines, but the fade must run across them.
+- **Color fades** from one theme color to another.
+- **Radial gradients**.
+- **Per-letter gradients**, where the fade restarts on each letter.
+- **Handles on the preview**, to drag the gradient directly on the logo.

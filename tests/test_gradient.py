@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+from PIL import Image
+
+from textlogoroator.cli import format_layer_spec, main, parse_layer_spec, render_argv
+from textlogoroator.gradient import Gradient, GradientField
+from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set
+from textlogoroator.recipes import Recipe, RecipeError, load_recipe, recipe_from_dict, recipe_to_dict, save_recipe
+from textlogoroator.render import render_logo
+from textlogoroator.spec import LogoSpec, PaintLayer
+from textlogoroator.themes import load_theme
+
+SPEC = "dots:radius=2..6,opacity=90..20,gradient-angle=90,gradient-start=10,gradient-end=80,gradient-mid=40"
+
+
+def _alpha(palette, layer: PaintLayer | str) -> Image.Image:
+    layer = parse_layer_spec(layer) if isinstance(layer, str) else layer
+    spec = LogoSpec(text="HH", palette=palette, size=100, padding=20, supersample=2, transparent=True, layers=(layer,))
+    return render_logo(spec).getchannel("A")
+
+
+def _halves(image: Image.Image) -> tuple[float, float, float, float]:
+    """Total ink in the left, right, top and bottom halves."""
+    w, h = image.size
+    boxes = ((0, 0, w // 2, h), (w // 2, 0, w, h), (0, 0, w, h // 2), (0, h // 2, w, h))
+    return tuple(sum(i * n for i, n in enumerate(image.crop(b).histogram())) for b in boxes)
+
+
+def test_position():
+    g = Gradient(start=20, end=60, mid=25)
+    assert [g.position(f) for f in (0, 0.2, 0.6, 1)] == [0, 0, 1, 1]
+    assert g.position(0.3) == pytest.approx(0.5)  # 25 % of the way from 20 to 60
+    assert Gradient().position(0.3) == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize("angle, first, last", [
+    (0, (100, 75), (300, 75)), (180, (300, 75), (100, 75)), (90, (200, 100), (200, 50)), (-90, (200, 50), (200, 100)),
+])
+def test_field_spans_the_text_box(angle, first, last):
+    field = GradientField(Gradient(angle=angle), (100, 50, 300, 100))
+    assert field.at(*first) == pytest.approx(0) and field.at(*last) == pytest.approx(1)
+    assert field.at(200, 75) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("angle", [0, 37, 90, 200, -45])
+def test_alpha_mask_matches_field(angle):
+    field = GradientField(Gradient(angle=angle, mid=30), (20, 10, 180, 90))
+    mask = field.alpha((200, 100), 100, 20)
+    for x, y in ((0, 0), (199, 0), (0, 99), (199, 99), (100, 50), (40, 70)):
+        expected = (100 - 80 * field.at(x + 0.5, y + 0.5)) * 2.55
+        assert mask.getpixel((x, y)) == pytest.approx(expected, abs=4)
+
+
+@pytest.mark.parametrize("paint", list(PAINT_SETS))
+def test_opacity_fade_on_every_paint_set(palette, paint):
+    left, right, *_ = _halves(_alpha(palette, f"{paint}:opacity=100..0"))
+    assert left > 2 * right > 0
+
+
+@pytest.mark.parametrize("paint", ["dots", "crosses", "hashes", "stars", "glyphs"])
+def test_size_fade(palette, paint):
+    name = "radius" if paint == "dots" else "size"
+    left, right, *_ = _halves(_alpha(palette, f"{paint}:{name}=8..0"))
+    assert left > 2 * right > 0
+    *_, top, bottom = _halves(_alpha(palette, f"{paint}:{name}=8..0,gradient-angle=90"))
+    assert bottom > 2 * top > 0
+    assert _alpha(palette, f"{paint}:{name}=0").getbbox() is None
+
+
+def test_flat_gradient_matches_no_gradient(palette):
+    for plain, ramp in (("dots:radius=5", "dots:radius=5..5"), ("crosses:size=9", "crosses:size=9..9"),
+                        ("stars:rotation=20", "stars:rotation=20..20")):
+        assert _alpha(palette, plain).tobytes() == _alpha(palette, ramp).tobytes()
+
+
+def test_thickness_scales_with_size():
+    crosses = get_paint_set("crosses")
+    field = GradientField(Gradient(), (0, 0, 100, 10))
+    for size, to in ((20, 10), (10, 20)):
+        vary = field.vary(crosses, crosses.Params(size=size, width=4), {"size": to})
+        ends = {round(p.size): p.width for p in (vary(0, 5), vary(100, 5))}
+        assert ends == {20: pytest.approx(4), 10: pytest.approx(2)}
+
+
+def test_layer_spec_round_trip(palette):
+    layer = parse_layer_spec(SPEC)
+    assert layer.params.radius == 2 and layer.opacity == 90
+    assert layer.gradient == Gradient(90, 10, 80, 40, {"radius": 6, "opacity": 20})
+    again = parse_layer_spec(format_layer_spec(layer, palette))
+    assert again == layer
+    default = PaintLayer("dots", gradient=Gradient(to={"radius": 1.0}))  # From is a default value
+    assert parse_layer_spec(format_layer_spec(default, palette)).gradient == default.gradient
+    assert parse_layer_spec("crosses:rotation=-10..-30").gradient.to == {"rotation": -30}
+
+
+@pytest.mark.parametrize("text, message", [
+    ("dots:spacing=5..9", "cannot follow a gradient"),
+    ("lines:width=1..5", "cannot follow a gradient"),
+    ("dots:radius=5..x", "expected FROM..TO"),
+    ("dots:radius=x..5", "expected number"),
+    ("dots:radius=5..-1", "must be from 0"),
+    ("dots:opacity=100..101", "must be from 0 to 100"),
+    ("dots:opacity=100..nan", "must be from 0 to 100"),
+    ("dots:gradient-angle=9", "need a setting with a range"),
+    ("dots:opacity=1..2,gradient-mid=0", "mid must be"),
+    ("dots:opacity=1..2,gradient-start=60,gradient-end=40", "start less than end"),
+    ("dots:opacity=1..2,gradient-angle=nan", "finite"),
+])
+def test_bad_layer_specs(text, message):
+    with pytest.raises(PaintError, match=message):
+        parse_layer_spec(text)
+
+
+def test_cli_and_recipe(theme_file, tmp_path):
+    out, path = tmp_path / "a.png", tmp_path / "a.recipe.json"
+    spec = LogoSpec(text="Hi", palette=load_theme(theme_file), size=60, layers=(parse_layer_spec(SPEC),))
+    argv = render_argv(spec, theme_file, out)[1:]
+    assert main([*argv[:-1], "--save-recipe", str(path), argv[-1]]) == 0
+    with Image.open(out) as image:
+        assert image.tobytes() == render_logo(spec).tobytes()
+    assert load_recipe(path).layers == spec.layers
+
+    # A passed option replaces only its own fade.
+    changed = tmp_path / "b.recipe.json"
+    assert main(["render", "--recipe", str(path), "--opacity", "50", "--save-recipe", str(changed)]) == 0
+    [layer] = load_recipe(changed).layers
+    assert layer.opacity == 50 and layer.gradient == dataclasses.replace(spec.layers[0].gradient, to={"radius": 6})
+    assert main(["render", "--recipe", str(path), "--paint", "lines", "--save-recipe", str(changed)]) == 0
+    assert load_recipe(changed).layers[0].gradient.to == {"opacity": 20}
+
+
+def test_bad_recipe_gradient(tmp_path, palette):
+    recipe = Recipe(text="x", palette=palette, layers=(parse_layer_spec(SPEC),))
+    for gradient in ({"mid": "x"}, {"mid": 0}, {"to": {"nope": 1}}, {"to": []}):
+        data = recipe_to_dict(recipe, tmp_path)
+        data["layers"][0]["gradient"].update(gradient)
+        with pytest.raises(RecipeError):
+            recipe_from_dict(data, tmp_path)
+    bad = PaintLayer("lines", gradient=Gradient(to={"radius": 1}))
+    with pytest.raises(RecipeError):
+        save_recipe(dataclasses.replace(recipe, layers=(bad,)), tmp_path / "r.recipe.json")

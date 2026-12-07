@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from typing import Any
 
 from PySide6.QtCore import Signal
@@ -20,12 +21,21 @@ from PySide6.QtWidgets import (
 from textlogoroator.fonts import is_font_file
 from textlogoroator.paints import PaintSet, param_fields
 from textlogoroator.ui.widgets.font_picker import FontPicker
+from textlogoroator.ui.widgets.gradient_editor import RampRow
 
 _FLOAT_MAX = 10_000.0
 
 
 def _label(name: str) -> str:
     return name.replace("_", " ").capitalize()
+
+
+def _halved(value: float) -> float:
+    return value / 2
+
+
+def _turned(value: float) -> float:
+    return value + 90 if value <= 270 else value - 90
 
 
 class FontField(QWidget):
@@ -61,44 +71,58 @@ class ParamForm(QWidget):
     Field types map to widgets: ``bool`` → QCheckBox, ``choices`` → QComboBox,
     ``float`` → QDoubleSpinBox, ``int`` → QSpinBox, ``font`` → FontField, other
     ``str`` → QLineEdit. ``min``/``max`` metadata
-    set the widget range; ``unit`` sets the suffix and step.
+    set the widget range; ``unit`` sets the suffix and step. Fields with
+    ``gradient`` metadata get a ``RampRow``; edits there emit ``rampsChanged``.
     """
 
     changed = Signal()
+    rampsChanged = Signal()
 
     def __init__(self, paint_set: PaintSet, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.paint_set = paint_set
         self.editors: dict[str, QWidget] = {}
+        self.ramp_rows: dict[str, RampRow] = {}
         layout = QFormLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         for f in param_fields(paint_set):
             editor = self._make_editor(f)
             editor.setToolTip(f.metadata.get("help", ""))
             self.editors[f.name] = editor
-            layout.addRow(_label(f.name), editor)
+            row = editor
+            self._connect_editor(editor)
+            if f.metadata.get("gradient"):
+                initial = _turned if f.metadata.get("unit") == "deg" else _halved
+                row = self.ramp_rows[f.name] = RampRow(editor, self._make_editor(f), initial)
+                row.changed.connect(self.rampsChanged)
+            layout.addRow(_label(f.name), row)
         self.set_params(paint_set.Params())
+
+    def _connect_editor(self, w: QWidget) -> None:
+        if isinstance(w, QCheckBox):
+            w.toggled.connect(self.changed)
+        elif isinstance(w, QComboBox):
+            w.currentIndexChanged.connect(self.changed)
+        elif isinstance(w, FontField):
+            w.changed.connect(self.changed)
+        elif isinstance(w, QLineEdit):
+            w.textChanged.connect(self.changed)
+        else:
+            w.valueChanged.connect(self.changed)
 
     def _make_editor(self, f: dataclasses.Field) -> QWidget:
         meta = f.metadata
         ftype = str(f.type)
         if ftype == "bool":
-            w = QCheckBox()
-            w.toggled.connect(self.changed)
-            return w
+            return QCheckBox()
         if "choices" in meta:
             w = QComboBox()
             w.addItems(list(meta["choices"]))
-            w.currentIndexChanged.connect(self.changed)
             return w
         if meta.get("font"):
-            w = FontField()
-            w.changed.connect(self.changed)
-            return w
+            return FontField()
         if ftype == "str":
-            w = QLineEdit()
-            w.textChanged.connect(self.changed)
-            return w
+            return QLineEdit()
         if ftype == "int":
             w = QSpinBox()
             w.setRange(int(meta.get("min", -1_000_000)), int(meta.get("max", 1_000_000)))
@@ -117,7 +141,6 @@ class ParamForm(QWidget):
         if meta.get("unit") == "%":
             w.setSuffix(" %")
         w.setKeyboardTracking(False)
-        w.valueChanged.connect(self.changed)
         return w
 
     def params(self) -> Any:
@@ -157,5 +180,16 @@ class ParamForm(QWidget):
             w.blockSignals(False)
         self.changed.emit()
 
+    def ramps(self) -> dict[str, float]:
+        """To values of the fields that follow the layer's gradient."""
+        return {name: value for name, row in self.ramp_rows.items() if (value := row.value()) is not None}
+
+    def set_ramps(self, to: Mapping[str, float]) -> None:
+        """Show To values. Does not emit ``rampsChanged``."""
+        for name, row in self.ramp_rows.items():
+            row.set_value(to.get(name))
+
     def reset(self) -> None:
         self.set_params(self.paint_set.Params())
+        self.set_ramps({})
+        self.rampsChanged.emit()

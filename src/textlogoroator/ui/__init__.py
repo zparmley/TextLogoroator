@@ -19,7 +19,7 @@ QMainWindow, QWidget {
     color: #1F242D;
     font-size: 12px;
 }
-QLabel, QCheckBox, QStackedWidget, ParamForm, FontField, FontPicker {
+QLabel, QCheckBox, QStackedWidget, ParamForm, FontField, FontPicker, RampRow, GradientBar, GradientEditor {
     background-color: transparent;
 }
 QGroupBox {
@@ -109,6 +109,20 @@ QListWidget::indicator:checked {
 }
 QListWidget::indicator:unchecked {
     image: url("@ICONS@/eye-off.svg");
+}
+QToolButton#rampButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px;
+}
+QToolButton#rampButton:hover {
+    background-color: #EFF2F6;
+    border-color: #C6CDD8;
+}
+QToolButton#rampButton:checked {
+    background-color: #DCE8FB;
+    border-color: #2E6CDC;
 }
 QPushButton#layerActionButton {
     padding: 3px 8px;

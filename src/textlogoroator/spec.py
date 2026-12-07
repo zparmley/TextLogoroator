@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from textlogoroator.gradient import Gradient
 from textlogoroator.themes import Palette, PaintColors, resolve_colors
 
 DEFAULT_SIZE = 200
@@ -26,6 +27,7 @@ class PaintLayer:
     offset_x: float = 0.0
     offset_y: float = 0.0
     opacity: float = 100.0  # percent
+    gradient: Gradient | None = None
 
 
 @dataclass(frozen=True)

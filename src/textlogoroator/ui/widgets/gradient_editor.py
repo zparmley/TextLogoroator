@@ -1,0 +1,294 @@
+"""Layer gradient widgets: the From → To row, the draggable bar, and its settings."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPolygonF
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from textlogoroator.gradient import SETTINGS, Gradient
+
+_RAMP_ICON = Path(__file__).resolve().parents[2] / "assets" / "icons" / "ramp.svg"
+_FROM_COLOR = QColor("#E4ECFA")
+_TO_COLOR = QColor("#2E6CDC")
+_HANDLE_COLOR = QColor("#1F242D")
+
+
+class RampRow(QWidget):
+    """A setting's normal (From) editor, plus a toggle that adds a To editor.
+
+    ``value()`` is the To value, or ``None`` while the toggle is off. ``initial``
+    gives the To value when the user turns the toggle on.
+    """
+
+    changed = Signal()
+
+    def __init__(
+        self,
+        from_spin: QAbstractSpinBox,
+        to_spin: QAbstractSpinBox,
+        initial: Callable[[float], float],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.from_spin = from_spin
+        self.to_spin = to_spin
+        self._initial = initial
+        self.arrow = QLabel("→")
+        self.toggle = QToolButton()
+        self.toggle.setObjectName("rampButton")
+        self.toggle.setCheckable(True)
+        self.toggle.setIcon(QIcon(str(_RAMP_ICON)))
+        self.toggle.setIconSize(QSize(14, 14))
+        to_spin.setToolTip("Value at the end of the gradient")
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        for spin in (from_spin, to_spin):
+            spin.setMinimumWidth(72)
+        layout.addWidget(from_spin, stretch=1)
+        layout.addWidget(self.arrow)
+        layout.addWidget(to_spin, stretch=1)
+        layout.addWidget(self.toggle)
+        self._show(False)
+        self.toggle.clicked.connect(self._on_toggled)  # clicks only, not setChecked
+        to_spin.valueChanged.connect(self.changed)
+
+    def _show(self, on: bool) -> None:
+        self.arrow.setVisible(on)
+        self.to_spin.setVisible(on)
+        self.toggle.setToolTip("Use one value" if on else "Fade this setting across the text")
+
+    def _on_toggled(self, on: bool) -> None:
+        if on:
+            self.to_spin.blockSignals(True)
+            self.to_spin.setValue(self._initial(self.from_spin.value()))
+            self.to_spin.blockSignals(False)
+        self._show(on)
+        self.changed.emit()
+
+    def value(self) -> float | None:
+        return float(self.to_spin.value()) if self.toggle.isChecked() else None
+
+    def set_value(self, value: float | None) -> None:
+        """Show a To value, or turn the toggle off. Does not emit ``changed``."""
+        if value is not None:
+            self.to_spin.blockSignals(True)
+            self.to_spin.setValue(round(value) if isinstance(self.to_spin, QSpinBox) else value)
+            self.to_spin.blockSignals(False)
+        self.toggle.setChecked(value is not None)
+        self._show(value is not None)
+
+
+class GradientBar(QWidget):
+    """The fade from From (light) to To (dark), with draggable handles.
+
+    The start and end triangles are below the bar; the midpoint diamond is on it.
+    """
+
+    changed = Signal()
+
+    MARGIN = 8
+    BAR_HEIGHT = 22
+    _REACH = 10  # px from a handle that still grabs it
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.gradient = Gradient()
+        self._dragging: str | None = None
+        self.setFixedHeight(self.BAR_HEIGHT + 14)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+        self.setToolTip("Drag the triangles to set the start and end, and the diamond to set the midpoint")
+
+    def set_gradient(self, gradient: Gradient) -> None:
+        self.gradient = gradient
+        self.update()
+
+    # ---- geometry -------------------------------------------------------
+
+    def _percent_x(self, percent: float) -> float:
+        return self.MARGIN + percent / 100 * (self.width() - 2 * self.MARGIN)
+
+    def handle_pos(self, name: str) -> QPointF:
+        g = self.gradient
+        if name == "mid":
+            return QPointF(self._percent_x(g.start + (g.end - g.start) * g.mid / 100), self.BAR_HEIGHT / 2)
+        return QPointF(self._percent_x(getattr(g, name)), self.BAR_HEIGHT + 7)
+
+    def _handle_at(self, pos: QPointF) -> str | None:
+        names = ("mid",) if pos.y() < self.BAR_HEIGHT else ("start", "end")
+        name = min(names, key=lambda n: abs(self.handle_pos(n).x() - pos.x()))
+        return name if abs(self.handle_pos(name).x() - pos.x()) <= self._REACH else None
+
+    # ---- mouse ----------------------------------------------------------
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = self._handle_at(event.position())
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._dragging = None
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        name = self._handle_at(event.position())
+        if name is not None:
+            self._change(name, SETTINGS[name])
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position()
+        if self._dragging is None:
+            over = self._handle_at(pos) is not None
+            self.setCursor(Qt.CursorShape.SizeHorCursor if over else Qt.CursorShape.ArrowCursor)
+            return
+        percent = (pos.x() - self.MARGIN) / max(1, self.width() - 2 * self.MARGIN) * 100
+        if self._dragging == "mid":
+            g = self.gradient
+            percent = (percent - g.start) / (g.end - g.start) * 100
+        self._change(self._dragging, round(percent))
+
+    def _change(self, name: str, percent: float) -> None:
+        g = self.gradient
+        low, high = {"start": (0, g.end - 1), "end": (g.start + 1, 100), "mid": (1, 99)}[name]
+        changed = dataclasses.replace(g, **{name: float(min(high, max(low, percent)))})
+        # A fractional value from a recipe can leave less than 1 % between start and end.
+        if changed != g and 0 <= changed.start < changed.end <= 100:
+            self.set_gradient(changed)
+            self.changed.emit()
+
+    # ---- painting -------------------------------------------------------
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        bar = QRectF(self.MARGIN, 0.5, self.width() - 2 * self.MARGIN, self.BAR_HEIGHT - 1)
+        outline = QPainterPath()
+        outline.addRoundedRect(bar, 4, 4)
+        painter.save()
+        painter.setClipPath(outline)
+        for x in range(int(bar.left()), int(bar.right()) + 1):
+            t = self.gradient.position((x - bar.left()) / bar.width())
+            a, b = _FROM_COLOR, _TO_COLOR
+            color = QColor(*(round(p + (q - p) * t) for p, q in zip(a.getRgb()[:3], b.getRgb()[:3])))
+            painter.fillRect(x, 0, 1, self.BAR_HEIGHT, color)
+        painter.restore()
+        painter.setPen(QPen(QColor("#C6CDD8"), 1))
+        painter.drawPath(outline)
+
+        painter.setBrush(_HANDLE_COLOR)
+        painter.setPen(QPen(Qt.GlobalColor.white, 1.2))
+        for name in ("start", "end"):
+            x = self.handle_pos(name).x()
+            y = self.BAR_HEIGHT + 1
+            painter.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x + 6, y + 11), QPointF(x - 6, y + 11)]))
+        c = self.handle_pos("mid")
+        painter.drawPolygon(
+            QPolygonF([QPointF(c.x(), c.y() - 6), QPointF(c.x() + 6, c.y()), QPointF(c.x(), c.y() + 6), QPointF(c.x() - 6, c.y())])
+        )
+
+
+class GradientEditor(QWidget):
+    """Where a layer's gradient runs: angle, **Reverse**, the bar, and exact percentages."""
+
+    changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._gradient = Gradient()
+        self.angle_spin = QDoubleSpinBox()
+        self.angle_spin.setRange(-360, 360)
+        self.angle_spin.setDecimals(1)
+        self.angle_spin.setSingleStep(15)
+        self.angle_spin.setWrapping(True)
+        self.angle_spin.setSuffix("°")
+        self.angle_spin.setKeyboardTracking(False)
+        self.angle_spin.setToolTip("Direction: 0° is left to right, 90° is bottom to top")
+        self.angle_spin.valueChanged.connect(lambda value: self._update(angle=value))
+        self.reverse_button = QPushButton("Reverse")
+        self.reverse_button.setToolTip("Run the gradient the other way")
+        self.reverse_button.clicked.connect(self._reverse)
+        self.bar = GradientBar()
+        self.bar.changed.connect(self._on_bar_changed)
+
+        angle_row = QHBoxLayout()
+        angle_row.addWidget(self.angle_spin, stretch=1)
+        angle_row.addWidget(self.reverse_button)
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.addRow("Angle", angle_row)
+
+        percents = QHBoxLayout()
+        percents.setSpacing(4)
+        self.percent_spins: dict[str, QSpinBox] = {}
+        for name, tip in (
+            ("start", "Where the fade begins, across the text"),
+            ("mid", "Where the halfway value falls, between start and end"),
+            ("end", "Where the fade finishes, across the text"),
+        ):
+            spin = QSpinBox()
+            spin.setRange(1 if name == "mid" else 0, 99 if name == "mid" else 100)
+            spin.setPrefix(f"{name.capitalize()} ")
+            spin.setSuffix("%")
+            spin.setMinimumWidth(60)
+            spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            spin.setKeyboardTracking(False)
+            spin.setToolTip(tip)
+            spin.valueChanged.connect(lambda value, name=name: self._update(**{name: float(value)}))
+            self.percent_spins[name] = spin
+            percents.addWidget(spin, stretch=1)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(form)
+        layout.addWidget(self.bar)
+        layout.addLayout(percents)
+        self.set_gradient(Gradient())
+
+    def gradient(self) -> Gradient:
+        """The gradient's position settings; ``to`` is not edited here."""
+        return self._gradient
+
+    def set_gradient(self, gradient: Gradient) -> None:
+        """Show ``gradient``. Does not emit ``changed``."""
+        self._gradient = gradient
+        values = {"start": gradient.start, "mid": gradient.mid, "end": gradient.end}
+        for spin in (self.angle_spin, *self.percent_spins.values()):
+            spin.blockSignals(True)
+        self.angle_spin.setValue(gradient.angle)
+        for name, value in values.items():
+            self.percent_spins[name].setValue(round(value))
+        for spin in (self.angle_spin, *self.percent_spins.values()):
+            spin.blockSignals(False)
+        self.bar.set_gradient(gradient)
+
+    def _update(self, **changes: float) -> None:
+        g = dataclasses.replace(self._gradient, **changes)
+        if g.start >= g.end:  # stop the edited handle just short of the other one
+            g = dataclasses.replace(g, **({"start": max(0.0, g.end - 1)} if "start" in changes else {"end": min(100.0, g.start + 1)}))
+        self.set_gradient(g)
+        self.changed.emit()
+
+    def _reverse(self) -> None:
+        angle = self._gradient.angle + 180
+        self._update(angle=angle - 360 if angle > 180 else angle)
+
+    def _on_bar_changed(self) -> None:
+        self.set_gradient(self.bar.gradient)
+        self.changed.emit()

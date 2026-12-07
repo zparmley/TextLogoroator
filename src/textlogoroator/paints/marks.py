@@ -8,7 +8,9 @@ pastes the stamp at every grid point.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -20,12 +22,16 @@ from textlogoroator.paints.lines import CAPS, LinesParams, segment_polygons
 from textlogoroator.themes import PaintColors
 
 
-def _px(default: float, help: str, minimum: float = 0.5) -> Any:
-    return field(default=default, metadata={"unit": "px", "min": minimum, "help": help})
+def _px(default: float, help: str, minimum: float = 0.5, **metadata: Any) -> Any:
+    return field(default=default, metadata={"unit": "px", "min": minimum, "help": help, **metadata})
 
 
-def _deg(default: float, help: str, limit: float = 360.0) -> Any:
-    return field(default=default, metadata={"unit": "deg", "min": -limit, "max": limit, "help": help})
+def _size(default: float, help: str) -> Any:
+    return _px(default, help, 0.0, gradient=True)
+
+
+def _deg(default: float, help: str, limit: float = 360.0, **metadata: Any) -> Any:
+    return field(default=default, metadata={"unit": "deg", "min": -limit, "max": limit, "help": help, **metadata})
 
 
 def _cap() -> Any:
@@ -38,8 +44,8 @@ def _cap() -> Any:
 @dataclass(frozen=True)
 class MarkParams:
     spacing: float = _px(14.0, "Distance between mark centers", 1.0)
-    size: float = _px(10.0, "Mark size")
-    rotation: float = _deg(0.0, "Rotation of each mark")
+    size: float = _size(10.0, "Mark size")
+    rotation: float = _deg(0.0, "Rotation of each mark", gradient=True)
     angle: float = _deg(0.0, "Grid rotation")
     stagger: bool = field(
         default=False, metadata={"help": "Offset alternate rows by half a spacing (hex-like grid)"}
@@ -72,16 +78,26 @@ class _Marks:
         colors: PaintColors,
         params: MarkParams,
         letters: Letters | None = None,
+        vary: Callable[[float, float], Any] | None = None,
     ) -> Image.Image:
         w, h = size
-        stamp = self.stamp(params)
-        sw, sh = stamp.size
+        stamp_for = cache(self.stamp)
         check_center = params.placement == "center"
         px = mask.load()
         alpha = Image.new("L", size, 0)
         for x, y in grid_points(size, params.spacing, params.angle, params.stagger):
             if check_center and (not (0 <= x < w and 0 <= y < h) or px[int(x), int(y)] < 128):
                 continue
+            at = params if vary is None else vary(x, y)
+            if at.size < 0.5:
+                continue
+            try:
+                stamp = stamp_for(at)
+            except PaintError:
+                if vary is None:
+                    raise
+                continue  # faded to a size with no visible pixels
+            sw, sh = stamp.size
             left, top = round(x - sw / 2), round(y - sh / 2)
             if left < w and top < h and left + sw > 0 and top + sh > 0:
                 alpha.paste(255, (left, top), stamp)
@@ -112,7 +128,7 @@ class CrossesParams(MarkParams):
         default=2,
         metadata={"min": 1, "max": 24, "help": "Number of lines through the center: 2 looks like x, 3 like *"},
     )
-    width: float = _px(2.0, "Line thickness")
+    width: float = _px(2.0, "Line thickness", scales_with="size")
     cap: str = _cap()
 
 
@@ -132,9 +148,9 @@ class Crosses(_Marks):
 @dataclass(frozen=True)
 class HashesParams(MarkParams):
     spacing: float = _px(18.0, "Distance between mark centers", 1.0)
-    size: float = _px(14.0, "Length of each line")
-    width: float = _px(1.5, "Line thickness")
-    gap: float = _px(5.0, "Distance between parallel lines")
+    size: float = _size(14.0, "Length of each line")
+    width: float = _px(1.5, "Line thickness", scales_with="size")
+    gap: float = _px(5.0, "Distance between parallel lines", scales_with="size")
     slant: float = _deg(10.0, "Lean of the upright lines", 60.0)
     cap: str = _cap()
 
@@ -153,7 +169,7 @@ class Hashes(_Marks):
 
 @dataclass(frozen=True)
 class StarsParams(MarkParams):
-    size: float = _px(12.0, "Diameter, tip to tip")
+    size: float = _size(12.0, "Diameter, tip to tip")
     points: int = field(default=5, metadata={"min": 3, "max": 24, "help": "Number of points"})
     inner: int = field(
         default=38,
@@ -189,7 +205,7 @@ class GlyphsParams(MarkParams):
         default="",
         metadata={"font": True, "help": "Font as Family[:Style] or a font file path; empty uses the logo's font"},
     )
-    size: float = _px(18.0, "Font size", 1.0)
+    size: float = _size(18.0, "Font size")
 
 
 class Glyphs(_Marks):
