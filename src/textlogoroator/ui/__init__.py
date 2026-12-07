@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from textlogoroator.ui.main_window import MainWindow
@@ -147,6 +148,7 @@ def main(theme: str | Path | None = None, recipe: str | Path | None = None) -> i
     if app is None:
         app = QApplication(sys.argv[:1])
     app.setApplicationName("TextLogoroator")
+    app.setWindowIcon(QIcon(str(_ICONS / "app-icon.png")))
     app.setStyle("Fusion")
     app.setStyleSheet(_APP_STYLESHEET)
 

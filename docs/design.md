@@ -303,8 +303,8 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   absolute. They resolve against the recipe's folder, not the current folder.
   `~` is expanded.
 - **Theme**: The theme file's current colors are used. `theme.colors` is a saved
-  copy, used only when the file is missing. The bundled sample theme is saved
-  as `bundled:sample.json`.
+  copy, used only when the file is missing. A bundled theme is saved
+  as `bundled:` and its file name.
 - **Font**: `font` is `"Family[:Style]"`; `font_file` is a path. The default
   font is saved by name.
 - **Gradients**: a layer can have `"gradient": {"shape": "linear", "span": "text", "angle": 0, "start": 0, "end": 100,
@@ -376,6 +376,14 @@ and exit with code 1.
 `--theme` file, or the bundled sample theme
 (`assets/themes/sample.json`) if no file is given or the file cannot be read.
 
+On macOS, the command first makes `TextLogoroator.app` in the user's data folder
+(`~/.local/share/textlogoroator`) and restarts itself inside it, because macOS takes
+an app's name from its bundle. The bundle links to the current Python environment.
+If it cannot be made, the GUI runs as plain Python.
+
+**About TextLogoroator** (application menu on macOS, **Help** elsewhere) shows the
+logo and version.
+
 - **Left column** (scrolls): groups that mirror the CLI.
   - **Text**: multi-line text.
   - **Font**: `ui.widgets.font_picker.FontPicker`. It has a searchable family
@@ -385,8 +393,8 @@ and exit with code 1.
     the family changes, the current style is kept if the new family has it;
     otherwise the Regular-like default is used. The window starts with the
     default font selected as an explicit `"Family:Style"`. Size; padding.
-  - **Theme**: **Open…**; a theme-name combo (enabled when the file has more
-    than one theme); color chips; role combos for **Background** and
+  - **Theme**: **Open…**; a theme combo (the themes in the last opened file,
+    then the bundled themes); color chips; role combos for **Background** and
     **Letter fill** (base, `None` by default) with color icons; **Transparent
     background**.
   - **Layers**: a top-to-bottom list of paint layers (each with an eye
@@ -444,13 +452,16 @@ src/textlogoroator/
   paints/dots.py
   paints/marks.py    crosses, hashes, stars, glyphs
   paints/lines.py    lines, lines-stretch (segments, overhang, caps)
+  mac_app.py         macOS app bundle (name and icon)
   ui/__init__.py     GUI main(), app stylesheet
   ui/main_window.py  MainWindow
   ui/settings.py     XDG data folder, RecentDirs
   ui/widgets/        FontPicker, GradientEditor, GradientHandles, ParamForm,
-                     PreviewWidget
-  assets/icons/      eye.svg, eye-off.svg (layer visibility), ramp.svg (gradients)
-  assets/themes/     sample.json (GUI startup theme)
+                     PreviewWidget, AboutDialog
+  assets/            logo_light.png (for dark pages), logo_dark.png (for light pages)
+  assets/icons/      eye.svg, eye-off.svg (layer visibility), ramp.svg (gradients),
+                     app.png (icon source), app-icon.png and app.icns (made from it)
+  assets/themes/     sample.json (GUI startup theme) and other bundled themes
 tests/
   fixtures/fonts/    Orbitron (Regular, Black), Audiowide (Regular): the only
                      fonts the tests index

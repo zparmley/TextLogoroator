@@ -18,7 +18,8 @@ offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation, spacing and line width across the text. Repo is green:
-`uv run pytest` passes (429 passed, 0 failed).
+`uv run pytest` passes (439 passed, 0 failed). On macOS the GUI
+runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Living Docs
 
@@ -1208,3 +1209,51 @@ lines spread apart. This was the last idea in **Saved for Later**, so the plan i
   `ui/widgets/param_form.py` — Spacing fades.
 - `tests/test_spacing_fade.py` — New.
 - `docs/plans/gradients.md` — Spacing; status done.
+
+## 2026-12-07.11 Bundled themes, app name, icon and logos
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: gui, themes, recipes, assets
+
+### Summary
+
+The theme list now has every bundled theme. On macOS, the GUI has its own name and
+icon instead of those of Python. The project's logos are in the README and a new
+**About** window.
+
+### Outcomes
+
+- The **Theme** combo lists the themes in the last opened file, then the bundled
+  themes. Before, it listed only the themes in the open file.
+- Recipes save any bundled theme as `bundled:` and its file name.
+- `textlogoroator gui` on macOS runs inside a generated `TextLogoroator.app`. macOS
+  reports the name `TextLogoroator`. The icon in the app switcher was not checked by eye.
+- The README shows the logo for the reader's light or dark mode. **About
+  TextLogoroator** shows the logo and version.
+- Verification: `uv run pytest` passes (439 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-075**: Make a small app bundle in the user's data folder at each GUI start,
+  and restart inside it — macOS takes the app's name from its bundle, so Qt cannot
+  set it. Needs no new dependency or build step.
+
+### Findings
+
+- `app.png` is only 203×223 px. The icon files are made from it at 4× without
+  smoothing, on Apple's rounded square.
+
+### Next Steps
+
+- Look at the app icon in the app switcher, and the **About** menu item, on macOS.
+
+### Changelog
+
+- `src/textlogoroator/mac_app.py`, `tests/test_mac_app.py` — New.
+- `src/textlogoroator/assets/icons/` — `app.png`, `app-icon.png`, `app.icns`.
+- `src/textlogoroator/__init__.py`, `ui/__init__.py` — Bundle and icon.
+- `src/textlogoroator/themes.py`, `recipes.py`, `ui/main_window.py` — Bundled themes.
+- `src/textlogoroator/ui/widgets/about.py` — New.
+- `src/textlogoroator/assets/` — `logo_light.png`, `logo_dark.png`.
+- `README.md` — Logo.
+- `docs/design.md` — Theme combo, app bundle, About window.

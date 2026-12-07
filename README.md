@@ -1,5 +1,10 @@
 # TextLogoroator
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/textlogoroator/assets/logo_light.png">
+  <img src="src/textlogoroator/assets/logo_dark.png" alt="TextLogoroator" width="600">
+</picture>
+
 Generate stylized text logos: render text in a font, paint over the letter
 shapes with a paint set (dots, lines, crosses, hashes, stars, any character, ...), and color the result with an
 [ImageThemeExtractor](https://github.com/zparmley/ImageThemeExtractor) theme.

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QSize, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QBrush, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -57,6 +57,7 @@ from textlogoroator.themes import (
     ThemeError,
     bundled_sample_theme,
     default_role_keys,
+    load_bundled_themes,
     load_themes,
     next_layer_role,
 )
@@ -68,6 +69,7 @@ from textlogoroator.ui.settings import (
     RecentDirs,
     default_settings_path,
 )
+from textlogoroator.ui.widgets.about import AboutDialog
 from textlogoroator.ui.widgets.font_picker import FontPicker
 from textlogoroator.ui.widgets.gradient_editor import ColorRampRow, GradientEditor, RampRow
 from textlogoroator.ui.widgets.gradient_handles import GradientHandles
@@ -204,6 +206,22 @@ class _LayerState:
         )
 
 
+@dataclass(frozen=True)
+class _ThemeChoice:
+    """One theme in the theme combo."""
+
+    path: Path | None
+    themes: dict[str, Palette]  # every theme in the file
+    palette: Palette
+    missing: bool = False  # the file was not found; colors are from a recipe
+
+    def matches(self, other: _ThemeChoice) -> bool:
+        if self.palette.name != other.palette.name or self.missing != other.missing:
+            return False
+        paths = [c.path and c.path.expanduser().resolve() for c in (self, other)]
+        return paths[0] == paths[1]
+
+
 class MainWindow(QMainWindow):
     """Primary TextLogoroator window."""
 
@@ -214,7 +232,14 @@ class MainWindow(QMainWindow):
 
         self.recent_dirs = RecentDirs(settings_path or default_settings_path())
         self._theme_path: Path | None = None
-        self._themes: dict[str, Palette] = {}
+        self._themes: dict[str, Palette] = {}  # every theme in the theme file
+        self._bundled_themes = [
+            _ThemeChoice(path, themes, palette)
+            for path, themes in load_bundled_themes().items()
+            for palette in themes.values()
+        ]
+        self._opened_themes: list[_ThemeChoice] = []  # from the last file that is not bundled
+        self._theme_choices: list[_ThemeChoice] = []  # in the theme combo
         self._palette: Palette | None = None
         self._preview_spec: LogoSpec | None = None  # the logo shown in the preview
         self._fade_boxes: dict[str, tuple[int, int, int, int] | None] = {}  # its gradient boxes, by span
@@ -260,6 +285,17 @@ class MainWindow(QMainWindow):
         if theme_path is None or not self.load_theme_file(theme_path):
             self.load_theme_file(bundled_sample_theme())
         self.refresh_preview()
+
+        self.about_action = QAction("About TextLogoroator", self)
+        # On macOS, Qt moves this to the application menu.
+        self.about_action.setMenuRole(QAction.MenuRole.AboutRole)
+        self.about_action.triggered.connect(self.show_about)
+        self.menuBar().addMenu("Help").addAction(self.about_action)
+
+    def show_about(self) -> None:
+        dialog = AboutDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     # ---- control groups -------------------------------------------------
 
@@ -313,7 +349,7 @@ class MainWindow(QMainWindow):
         form.addRow("File", file_row)
 
         self.theme_name_combo = QComboBox()
-        self.theme_name_combo.currentTextChanged.connect(self._on_theme_name_changed)
+        self.theme_name_combo.currentIndexChanged.connect(self._on_theme_chosen)
         form.addRow("Theme", self.theme_name_combo)
 
         self.swatches = SwatchStrip()
@@ -508,18 +544,32 @@ class MainWindow(QMainWindow):
     def _set_themes(
         self, path: Path | None, themes: dict[str, Palette], palette: Palette, missing: bool = False
     ) -> None:
+        """List ``themes`` above the bundled ones, and use ``palette``."""
+        current = _ThemeChoice(path, themes, palette, missing)
+        if not any(c.matches(current) for c in self._bundled_themes):
+            self._opened_themes = [_ThemeChoice(path, themes, p, missing) for p in themes.values()]
+        self._theme_choices = [*self._opened_themes, *self._bundled_themes]
+        combo = self.theme_name_combo
+        combo.blockSignals(True)
+        combo.clear()
+        for i, choice in enumerate(self._theme_choices):
+            if i and i == len(self._opened_themes):
+                combo.insertSeparator(combo.count())
+            combo.addItem(choice.palette.name, i)
+        selected = next(i for i, c in enumerate(self._theme_choices) if c.matches(current))
+        combo.setCurrentIndex(combo.findData(selected))
+        combo.setEnabled(len(self._theme_choices) > 1)
+        combo.blockSignals(False)
+        self._use_theme(current)
+
+    def _use_theme(self, choice: _ThemeChoice) -> None:
+        path, themes, palette, missing = choice.path, choice.themes, choice.palette, choice.missing
         self._theme_path = path
         self._theme_file_missing = missing
         self._themes = themes
         name = path.name if path is not None else palette.name
         self.theme_label.setText(f"{name} (saved colors)" if missing else name)
         self.theme_label.setToolTip(f"{path or name}" + (" — file not found; using the recipe's colors" if missing else ""))
-        self.theme_name_combo.blockSignals(True)
-        self.theme_name_combo.clear()
-        self.theme_name_combo.addItems(list(themes))
-        self.theme_name_combo.setCurrentText(palette.name)
-        self.theme_name_combo.setEnabled(len(themes) > 1)
-        self.theme_name_combo.blockSignals(False)
         self._apply_palette(palette)
 
     def _open_theme_dialog(self) -> None:
@@ -530,9 +580,10 @@ class MainWindow(QMainWindow):
         if path and self.load_theme_file(path):
             self.recent_dirs.set(THEME_DIR, Path(path).parent)
 
-    def _on_theme_name_changed(self, name: str) -> None:
-        if name in self._themes:
-            self._apply_palette(self._themes[name])
+    def _on_theme_chosen(self) -> None:
+        index = self.theme_name_combo.currentData()
+        if index is not None:
+            self._use_theme(self._theme_choices[index])
 
     def _apply_palette(self, palette: Palette) -> None:
         """Show ``palette`` and refill the role combos, keeping selections whose key still exists."""

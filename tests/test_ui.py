@@ -47,7 +47,7 @@ def test_starts_with_rendered_preview(window):
     assert window.preview.has_image()
     assert window.export_button.isEnabled()
     assert window.theme_label.text() == "sunset.json"
-    assert not window.theme_name_combo.isEnabled()  # one theme in the file
+    assert window.theme_name_combo.currentText() == window.current_palette().name
     assert window.background_combo.currentData() == "background"
     assert window.paint_role_combo.currentData() == "accent"
     assert window.base_combo.currentData() is None
@@ -709,3 +709,38 @@ def test_spacing_fade_starts_doubled(window):
     window.current_param_form().ramp_rows["spacing"].toggle.click()
     assert window.current_spec().layers[0].gradient.to == {"spacing": 24}
     assert window.refresh_preview()
+
+
+def test_bundled_themes_are_in_the_theme_list(window, tmp_path):
+    combo = window.theme_name_combo
+    own = combo.currentText()
+    for name, file in (("love_dark", "love_dark.json"), ("TblisiDinner", "tblisi_dinner_light.json")):
+        combo.setCurrentText(name)
+        assert window.current_palette().name == name
+        assert window.theme_label.text() == file
+        assert file in window.cli_command() and "--theme-name" not in window.cli_command()
+    assert window.save_recipe(tmp_path / "r.recipe.json")
+    assert "bundled:tblisi_dinner_light.json" in (tmp_path / "r.recipe.json").read_text()
+    combo.setCurrentText(own)  # the opened file stays in the list
+    assert window.theme_label.text() == "sunset.json"
+    assert window.open_recipe(tmp_path / "r.recipe.json")
+    assert combo.currentText() == window.current_palette().name == "TblisiDinner"
+    names = [combo.itemText(i) for i in range(combo.count())]
+    assert own in names and len(names) == len(set(names))
+
+
+def test_bundled_themes_load():
+    from textlogoroator.themes import bundled_theme_files, load_themes
+
+    for path in bundled_theme_files():
+        assert load_themes(path)
+
+
+def test_about_window(window):
+    from textlogoroator.ui.widgets.about import AboutDialog
+
+    window.about_action.trigger()
+    dialog = window.findChild(AboutDialog)
+    assert dialog.isVisible() and not dialog.logo.pixmap().isNull()
+    assert "Version 0" in dialog.version.text()
+    dialog.close()

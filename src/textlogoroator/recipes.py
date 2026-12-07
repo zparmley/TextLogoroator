@@ -27,8 +27,8 @@ from textlogoroator.themes import Palette, ThemeError, bundled_sample_theme, loa
 RECIPE_KIND = "textlogoroator.recipe"
 RECIPE_SCHEMA_VERSION = 1
 RECIPE_SUFFIX = ".recipe.json"
-#: Stored instead of a path into the installed package.
-_BUNDLED_THEME = "bundled:sample.json"
+#: Stored with the file name, instead of a path into the installed package.
+_BUNDLED_THEME = "bundled:"
 
 
 class RecipeError(ValueError):
@@ -159,8 +159,8 @@ def recipe_to_dict(recipe: Recipe, base_dir: Path) -> dict[str, Any]:
     data: dict[str, Any] = {"kind": RECIPE_KIND, "schema_version": RECIPE_SCHEMA_VERSION, "text": recipe.text}
     theme: dict[str, Any] = {}
     if recipe.theme_path is not None:
-        bundled = _normalize(recipe.theme_path) == _normalize(bundled_sample_theme())
-        theme["path"] = _BUNDLED_THEME if bundled else _path_text(recipe.theme_path, base_dir)
+        bundled = _normalize(recipe.theme_path).parent == _normalize(bundled_sample_theme()).parent
+        theme["path"] = _BUNDLED_THEME + recipe.theme_path.name if bundled else _path_text(recipe.theme_path, base_dir)
     if recipe.theme_name is not None:
         theme["name"] = recipe.theme_name
     if recipe.palette is not None:
@@ -296,7 +296,10 @@ def recipe_from_dict(data: Any, base_dir: Path) -> Recipe:
     path_text = _get(theme, "path", str, prefix="theme.")
     theme_path = None
     if path_text is not None:
-        theme_path = bundled_sample_theme() if path_text == _BUNDLED_THEME else _path_from(path_text, base_dir)
+        if path_text.startswith(_BUNDLED_THEME):
+            theme_path = bundled_sample_theme().parent / Path(path_text.removeprefix(_BUNDLED_THEME)).name
+        else:
+            theme_path = _path_from(path_text, base_dir)
     theme_name = _get(theme, "name", str, prefix="theme.")
     colors = _get(theme, "colors", dict, prefix="theme.")
     palette = None

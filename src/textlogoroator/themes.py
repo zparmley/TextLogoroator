@@ -207,6 +207,22 @@ def resolve_colors(
     )
 
 
+def bundled_theme_files() -> list[Path]:
+    """Theme files shipped with the package."""
+    return sorted(bundled_sample_theme().parent.glob("*.json"), key=lambda p: p.name.lower())
+
+
+def load_bundled_themes() -> dict[Path, dict[str, Palette]]:
+    """Every theme shipped with the package, by file. Files that are not themes are left out."""
+    loaded = {}
+    for path in bundled_theme_files():
+        try:
+            loaded[path] = load_themes(path)
+        except ThemeError:
+            continue
+    return loaded
+
+
 def bundled_sample_theme() -> Path:
     """Path of the sample theme shipped with the package (used by the GUI at startup)."""
     from importlib.resources import files
