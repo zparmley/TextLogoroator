@@ -17,12 +17,13 @@ from typing import Any
 from PIL import Image
 
 from textlogoroator.blend import blend_steps
-from textlogoroator.paints import PaintError, PaintSet, param_fields
+from textlogoroator.paints import LetterMask, PaintError, PaintSet, param_fields
 from textlogoroator.paints._grid import rotated_basis
 from textlogoroator.themes import RGB
 
 SHAPES = ("linear", "radial-out", "radial-in")
-_RADIAL_SAMPLES = 60_000  # points at which a radial fade is computed, before smoothing
+SPANS = ("text", "letter")
+_SAMPLES = 60_000  # points at which a radial or per-letter fade is computed, before smoothing
 _LEVELS = 256  # marks are drawn in this many steps, so that stamps can be reused
 
 
@@ -39,6 +40,8 @@ class Gradient:
     shape: str = "linear"
     center_x: float = 50.0  # radial: percent across the text, from the left
     center_y: float = 50.0  # radial: percent down the text, from the top
+
+    span: str = "text"  # "letter": the fade restarts on each character
 
     @property
     def radial(self) -> bool:
@@ -57,7 +60,9 @@ class Gradient:
 
 
 #: Gradient settings that are single numbers.
-SETTINGS = {f.name: f.default for f in dataclasses.fields(Gradient) if f.name not in ("to", "to_role", "shape")}
+SETTINGS = {f.name: f.default for f in dataclasses.fields(Gradient) if f.name not in ("to", "to_role", "shape", "span")}
+#: Gradient settings with fixed choices.
+CHOICES = {"shape": SHAPES, "span": SPANS}
 
 
 def gradient_limits(paint_set: PaintSet) -> dict[str, tuple[float, float]]:
@@ -77,8 +82,10 @@ def validate_gradient(paint_set: PaintSet, gradient: Gradient) -> None:
         raise PaintError("Gradient start and end must be from 0 to 100, with start less than end")
     if not 1 <= gradient.mid <= 99:
         raise PaintError(f"Gradient mid must be from 1 to 99, got {gradient.mid:g}")
-    if gradient.shape not in SHAPES:
-        raise PaintError(f"Gradient shape must be one of {', '.join(SHAPES)}, got {gradient.shape!r}")
+    for name, choices in CHOICES.items():
+        value = getattr(gradient, name)
+        if value not in choices:
+            raise PaintError(f"Gradient {name} must be one of {', '.join(choices)}, got {value!r}")
     if not (0 <= gradient.center_x <= 100 and 0 <= gradient.center_y <= 100):
         raise PaintError("Gradient center must be from 0 to 100")
     limits = gradient_limits(paint_set)
@@ -131,7 +138,7 @@ class GradientField:
     def alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
         """``"L"`` mask that fades from ``start`` to ``end`` percent."""
         if self.gradient.radial:
-            return self._radial_alpha(size, start, end)
+            return self._sampled_alpha(size, start, end)
         low, high = self._extent((0, 0, *size))
         low -= 1
         # One sample per pixel along the gradient, then spread over the canvas.
@@ -142,9 +149,9 @@ class GradientField:
             size, Image.Transform.AFFINE, (self.u[0], self.u[1], -low, 0, 0, 0.5), Image.Resampling.NEAREST
         )
 
-    def _radial_alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
+    def _sampled_alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
         # Computed at a lower resolution, then enlarged smoothly.
-        step = max(1, round(math.sqrt(size[0] * size[1] / _RADIAL_SAMPLES)))
+        step = max(1, round(math.sqrt(size[0] * size[1] / _SAMPLES)))
         w, h = math.ceil(size[0] / step), math.ceil(size[1] / step)
         small = Image.new("L", (w, h))
         small.putdata([
@@ -177,3 +184,34 @@ class GradientField:
             return dataclasses.replace(params, **changes)
 
         return Vary(lambda x, y: at_level(round(self.at(x, y) * (_LEVELS - 1))), (at_level(0), at_level(_LEVELS - 1)))
+
+
+class LetterField(GradientField):
+    """A gradient that restarts on each letter. Points between letters use the nearest one."""
+
+    def __init__(self, gradient: Gradient, letters: list[LetterMask], size: tuple[int, int]) -> None:
+        self.gradient = gradient
+        self.size = size
+        self.boxes = [(x, y, x + m.width, y + m.height) for m, (x, y) in letters]
+        self.fields = [GradientField(gradient, box) for box in self.boxes]
+        # 1 + the index of the letter at each pixel. Boxes alone can overlap (italics, kerning).
+        labels = Image.new("I", size, 0)
+        for i, (mask, offset) in enumerate(letters):
+            labels.paste(i + 1, offset, mask.point(lambda p: 255 if p >= 128 else 0))
+        self._labels = labels.load()
+        self._progress_mask = cache(lambda canvas: self._sampled_alpha(canvas, 0, 100))
+
+    def _nearest(self, x: float, y: float) -> int:
+        def distance(i: int) -> tuple[float, float]:
+            left, top, right, bottom = self.boxes[i]
+            dx, dy = max(left - x, 0, x - right), max(top - y, 0, y - bottom)
+            return dx * dx + dy * dy, abs(x - (left + right) / 2)
+
+        return min(range(len(self.boxes)), key=distance)
+
+    def at(self, x: float, y: float) -> float:
+        label = self._labels[int(x), int(y)] if 0 <= x < self.size[0] and 0 <= y < self.size[1] else 0
+        return self.fields[label - 1 if label else self._nearest(x, y)].at(x, y)
+
+    def alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
+        return self._progress_mask(size).point([round((start + (end - start) * i / 255) * 2.55) for i in range(256)])

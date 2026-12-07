@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from textlogoroator.fonts import FontError, default_font, font_families, system_font_dirs, system_fonts
-from textlogoroator.gradient import SETTINGS, Gradient, gradient_limits, validate_gradient
+from textlogoroator.gradient import CHOICES, SETTINGS, Gradient, gradient_limits, validate_gradient
 from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
 from textlogoroator.recipes import Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, render_logo
@@ -165,8 +165,8 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                 role = start.strip()
                 to_role = end.strip() or None
                 continue
-            if key == "gradient_shape":
-                gradient["shape"] = val
+            if key.startswith("gradient_") and key.removeprefix("gradient_") in CHOICES:
+                gradient[key.removeprefix("gradient_")] = val
                 continue
             if key.removeprefix("gradient_") != key and key.removeprefix("gradient_") in SETTINGS:
                 try:
@@ -237,8 +237,10 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
         elif value != default:
             parts.append(f"{name}={_fmt(value)}")
     if layer.gradient is not None and layer.gradient.active:
-        if layer.gradient.radial:
-            parts.append(f"gradient-shape={layer.gradient.shape}")
+        for name, choices in CHOICES.items():
+            value = getattr(layer.gradient, name)
+            if value != choices[0]:
+                parts.append(f"gradient-{name}={value}")
         for name, default in SETTINGS.items():
             value = getattr(layer.gradient, name)
             if value != default:

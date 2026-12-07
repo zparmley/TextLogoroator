@@ -307,7 +307,7 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
   as `bundled:sample.json`.
 - **Font**: `font` is `"Family[:Style]"`; `font_file` is a path. The default
   font is saved by name.
-- **Gradients**: a layer can have `"gradient": {"shape": "linear", "angle": 0, "start": 0, "end": 100,
+- **Gradients**: a layer can have `"gradient": {"shape": "linear", "span": "text", "angle": 0, "start": 0, "end": 100,
   "mid": 50, "to": {"opacity": 20}}`. `to` holds the To value of each setting.
   `"to_role"` is the theme key of the To color.
 - **Layers** are in bottom-to-top order and include hidden layers. A `glyphs`
@@ -348,7 +348,7 @@ textlogoroator paints       # list paint sets and their params
 - **Gradients**: in `--layer`, `FROM..TO` makes a setting fade across the text,
   for example `radius=6..1`, `opacity=100..20` or
   `role=accent..text`. `gradient-shape`
-  (`linear`, `radial-out`, `radial-in`), `gradient-center-x`, `gradient-center-y`,
+  (`linear`, `radial-out`, `radial-in`), `gradient-span` (`text`, `letter`), `gradient-center-x`, `gradient-center-y`,
   `gradient-angle`, `gradient-start`, `gradient-end` and `gradient-mid` adjust the fade. See the
   [gradients plan](plans/gradients.md).
 - `--layer SPEC`: Repeatable paint layer (`PAINT[:key=value,...]`, for example

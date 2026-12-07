@@ -611,3 +611,18 @@ def test_radial_controls(window, tmp_path):
     assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
     assert window.current_spec().layers == before and editor.shape_combo.currentData() == "radial-in"
     assert "gradient-center-x=25" in window.cli_command()
+
+
+def test_per_letter_gradient_control(window, tmp_path):
+    window.opacity_ramp.toggle.click()
+    combo = window.gradient_editor.span_combo
+    combo.setCurrentIndex(combo.findData("letter"))
+    assert window.current_spec().layers[0].gradient.span == "letter"
+    assert window.refresh_preview()
+    assert "gradient-span=letter" in window.cli_command()
+    before = window.current_spec().layers
+    window.add_layer()
+    assert combo.currentData() == "text"
+    window.remove_layer()
+    assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
+    assert window.current_spec().layers == before and combo.currentData() == "letter"

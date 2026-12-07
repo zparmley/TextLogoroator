@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from textlogoroator.blend import blend_steps
-from textlogoroator.gradient import SETTINGS, SHAPES, Gradient
+from textlogoroator.gradient import SETTINGS, SHAPES, SPANS, Gradient
 
 _RAMP_ICON = Path(__file__).resolve().parents[2] / "assets" / "icons" / "ramp.svg"
 _FROM_COLOR = QColor("#E4ECFA")
@@ -254,6 +254,11 @@ class GradientEditor(QWidget):
         for shape, label in zip(SHAPES, ("Linear", "Radial, outward", "Radial, inward"), strict=True):
             self.shape_combo.addItem(label, shape)
         self.shape_combo.currentIndexChanged.connect(lambda _index: self._update(shape=self.shape_combo.currentData()))
+        self.span_combo = QComboBox()
+        for span, label in zip(SPANS, ("The whole text", "Each letter"), strict=True):
+            self.span_combo.addItem(label, span)
+        self.span_combo.setToolTip("Run one gradient across the text, or restart it on each letter")
+        self.span_combo.currentIndexChanged.connect(lambda _index: self._update(span=self.span_combo.currentData()))
         self.angle_spin = QDoubleSpinBox()
         self.angle_spin.setRange(-360, 360)
         self.angle_spin.setDecimals(1)
@@ -293,6 +298,7 @@ class GradientEditor(QWidget):
         form = self._form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.addRow("Shape", shape_row)
+        form.addRow("Across", self.span_combo)
         form.addRow("Angle", self.angle_spin)
         form.addRow("Center", self._center_row)
 
@@ -331,10 +337,11 @@ class GradientEditor(QWidget):
         """Show ``gradient``. Does not emit ``changed``."""
         self._gradient = gradient
         percent_spins = self.percent_spins | self.center_spins
-        editors = (self.shape_combo, self.angle_spin, *percent_spins.values())
+        editors = (self.shape_combo, self.span_combo, self.angle_spin, *percent_spins.values())
         for editor in editors:
             editor.blockSignals(True)
         self.shape_combo.setCurrentIndex(self.shape_combo.findData(gradient.shape))
+        self.span_combo.setCurrentIndex(self.span_combo.findData(gradient.span))
         self.angle_spin.setValue(gradient.angle)
         for name, spin in percent_spins.items():
             spin.setValue(round(getattr(gradient, name)))

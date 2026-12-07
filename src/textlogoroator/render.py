@@ -10,7 +10,7 @@ from functools import cache
 from PIL import Image, ImageChops, ImageDraw
 
 from textlogoroator.fonts import load_font
-from textlogoroator.gradient import GradientField, validate_gradient
+from textlogoroator.gradient import GradientField, LetterField, validate_gradient
 from textlogoroator.paints import LetterMask, font_fields, get_paint_set, param_fields, scale_params, validate_params
 from textlogoroator.spec import LogoSpec
 from textlogoroator.themes import resolve_colors
@@ -134,7 +134,10 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         scaled = scale_params(paint_set, params, ss)
         field, ramps, extra = None, {}, {}
         if layer.gradient is not None and layer.gradient.active:
-            field = GradientField(layer.gradient, mask.getbbox() or (0, 0, *canvas))
+            if layer.gradient.span == "letter" and letters():
+                field = LetterField(layer.gradient, letters(), canvas)
+            else:
+                field = GradientField(layer.gradient, mask.getbbox() or (0, 0, *canvas))
             ramps = dict(layer.gradient.to)
         opacity_to = ramps.pop("opacity", None)
         if ramps:

@@ -6,8 +6,8 @@ import pytest
 from PIL import Image
 
 from textlogoroator.cli import format_layer_spec, main, parse_layer_spec, render_argv
-from textlogoroator.gradient import Gradient, GradientField
-from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set
+from textlogoroator.gradient import Gradient, GradientField, LetterField
+from textlogoroator.paints import PAINT_SETS, LetterMask, PaintError, get_paint_set
 from textlogoroator.recipes import Recipe, RecipeError, load_recipe, recipe_from_dict, recipe_to_dict, save_recipe
 from textlogoroator.render import render_logo
 from textlogoroator.spec import LogoSpec, PaintLayer
@@ -266,3 +266,60 @@ def test_radial_layer_spec_and_recipe(palette, tmp_path):
     for bad in ("gradient-shape=square", "gradient-center-x=101"):
         with pytest.raises(PaintError):
             parse_layer_spec(f"dots:opacity=100..0,{bad}")
+
+
+def _letter_field(**kw) -> LetterField:
+    """Letters at x 10-50 and 110-190, y 20-80."""
+    letters = [LetterMask(Image.new("L", (40, 60), 255), (10, 20)), LetterMask(Image.new("L", (80, 60), 255), (110, 20))]
+    return LetterField(Gradient(span="letter", **kw), letters, (200, 100))
+
+
+def test_letter_field_restarts_on_each_letter():
+    field = _letter_field()
+    for left, right in ((10, 50), (110, 190)):
+        assert field.at(left, 50) == pytest.approx(0)
+        assert field.at((left + right) / 2, 50) == pytest.approx(0.5)
+        assert field.at(right - 0.5, 50) == pytest.approx(1, abs=0.02)
+    # Between letters the nearest one counts; outside the canvas too.
+    assert field.at(70, 50) == 1 and field.at(90, 50) == 0
+    assert field.at(-50, 50) == 0 and field.at(500, 50) == 1
+
+
+def test_letter_field_uses_shapes_where_boxes_overlap():
+    a, b = Image.new("L", (100, 100), 0), Image.new("L", (100, 100), 0)
+    a.paste(255, (0, 0, 100, 50))  # top of its box
+    b.paste(255, (0, 50, 100, 100))  # bottom of its box, which overlaps the first one
+    field = LetterField(Gradient(span="letter"), [LetterMask(a, (0, 0)), LetterMask(b, (50, 0))], (150, 100))
+    assert field.at(75, 25) == pytest.approx(0.75) and field.at(75, 75) == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("shape", ["linear", "radial-out"])
+def test_letter_alpha_matches_field(shape):
+    field = _letter_field(shape=shape, start=10)
+    mask = field.alpha((200, 100), 90, 10)
+    for x, y in ((12, 50), (30, 50), (45, 30), (115, 60), (150, 50), (185, 50)):
+        assert mask.getpixel((x, y)) == pytest.approx((90 - 80 * field.at(x + 0.5, y + 0.5)) * 2.55, abs=4)
+
+
+@pytest.mark.parametrize("paint", list(PAINT_SETS))
+def test_every_letter_fades_the_same_way(palette, paint):
+    name = {"dots": "radius", "lines": "width", "lines-stretch": "width"}.get(paint, "size")
+    for ramp in (f"{name}=8..0", "opacity=100..0", "role=accent..text,opacity=90..10"):
+        image = _alpha(palette, f"{paint}:{ramp},gradient-span=letter" + (",angle=0" if "lines" in paint else ""))
+        w, h = image.size
+        left, right, *_ = _halves(image)
+        # "HH": both letters have about the same ink, unlike a fade across the text.
+        assert left == pytest.approx(right, rel=0.45) and left > 0
+        first, second = _halves(image.crop((20, 0, w // 2, h)))[:2]
+        assert first > 1.3 * second
+
+
+def test_letter_span_round_trips(palette, tmp_path):
+    layer = parse_layer_spec("lines-stretch:width=8..1,span=letter,gradient-span=letter")
+    assert layer.params.span == "letter" and layer.gradient.span == "letter"
+    again = parse_layer_spec(format_layer_spec(layer, palette))
+    assert again.gradient == layer.gradient and again.params.span == "letter"
+    path = save_recipe(Recipe(text="x", palette=palette, layers=(layer,)), tmp_path / "r.recipe.json")
+    assert load_recipe(path).layers == (layer,)
+    with pytest.raises(PaintError, match="span must be one of"):
+        parse_layer_spec("dots:opacity=100..0,gradient-span=word")

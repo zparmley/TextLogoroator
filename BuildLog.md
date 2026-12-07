@@ -16,9 +16,9 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 (lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
-restore a complete logo in the CLI and GUI. Layer gradients (linear or radial) fade color,
+restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation and line width across the text. Repo is green:
-`uv run pytest` passes (347 passed, 0 failed).
+`uv run pytest` passes (360 passed, 0 failed).
 
 ### Living Docs
 
@@ -1067,3 +1067,45 @@ user can move. The user chose this from **Saved for Later** in
   `ui/widgets/gradient_editor.py` — Radial settings.
 - `tests/test_gradient.py`, `tests/test_ui.py` — Radial tests.
 - `docs/design.md`, `docs/plans/gradients.md` — Radial gradients.
+
+## 2026-12-07.8 Per-letter gradients
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, cli, gui, recipes, docs
+
+### Summary
+
+A layer gradient can now restart on each letter. The user chose this from **Saved
+for Later** in [docs/plans/gradients.md](docs/plans/gradients.md).
+
+### Outcomes
+
+- Per-letter gradients work for all paint sets, settings and shapes, in the GUI
+  (**Across**: **Each letter**), the CLI (`gradient-span=letter`) and recipes.
+- Renders without a gradient are byte-identical before and after.
+- Verification: `uv run pytest` passes (360 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-067**: The setting is `span` (`text`, `letter`) — It has the same name and
+  values as `span` in `lines-stretch`.
+- **D-068**: Each letter's fade fits that letter's own bounding box — Every letter
+  then shows the full fade. Paint between letters follows the nearest letter.
+
+### Findings
+
+- Per-letter color and opacity fades are sampled at about 60,000 points and then
+  enlarged (`_sampled_alpha`). A two-line, 24-letter logo took 0.4 s to render.
+
+### Next Steps
+
+- Try the gradient controls by hand on macOS. Two ideas are left in **Saved for
+  Later** in the plan: spacing, and handles on the preview.
+
+### Changelog
+
+- `src/textlogoroator/gradient.py` — `Gradient.span`, `LetterField`, `CHOICES`.
+- `src/textlogoroator/render.py`, `recipes.py`, `cli.py`,
+  `ui/widgets/gradient_editor.py` — Per-letter gradients.
+- `tests/test_gradient.py`, `tests/test_ui.py` — Per-letter tests.
+- `docs/design.md`, `docs/plans/gradients.md` — Per-letter gradients.

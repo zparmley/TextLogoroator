@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from textlogoroator.fonts import is_font_file, resolve_font
-from textlogoroator.gradient import SETTINGS, Gradient, validate_gradient
+from textlogoroator.gradient import CHOICES, SETTINGS, Gradient, validate_gradient
 from textlogoroator.paints import PaintError, font_fields, get_paint_set, param_fields, validate_params
 from textlogoroator.spec import DEFAULT_PADDING, DEFAULT_SIZE, DEFAULT_SUPERSAMPLE, LogoSpec, PaintLayer
 from textlogoroator.themes import Palette, ThemeError, bundled_sample_theme, load_theme, parse_themes
@@ -142,7 +142,7 @@ def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     data["opacity"] = layer.opacity
     if layer.gradient is not None:
         data["gradient"] = {name: getattr(layer.gradient, name) for name in SETTINGS} | {
-            "shape": layer.gradient.shape,
+            **{name: getattr(layer.gradient, name) for name in CHOICES},
             "to": dict(layer.gradient.to),
         }
         if layer.gradient.to_role is not None:
@@ -256,8 +256,8 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
             settings = {key: _get(raw_gradient, key, float, default, inner) for key, default in SETTINGS.items()}
             to = _get(raw_gradient, "to", dict, {}, inner)
             to = {key: _typed(value, float, f"{inner}to.{key}") for key, value in to.items()}
-            shape = _get(raw_gradient, "shape", str, "linear", inner)
-            gradient = Gradient(**settings, shape=shape, to=to, to_role=_get(raw_gradient, "to_role", str, prefix=inner))
+            choices = {key: _get(raw_gradient, key, str, options[0], inner) for key, options in CHOICES.items()}
+            gradient = Gradient(**settings, **choices, to=to, to_role=_get(raw_gradient, "to_role", str, prefix=inner))
             validate_gradient(paint_set, gradient)
     except PaintError as exc:
         raise RecipeError(f"Recipe {label!r}: {exc}") from exc
