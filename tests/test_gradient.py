@@ -98,7 +98,7 @@ def test_layer_spec_round_trip(palette):
 
 @pytest.mark.parametrize("text, message", [
     ("dots:spacing=5..9", "cannot follow a gradient"),
-    ("lines:width=1..5", "cannot follow a gradient"),
+    ("lines:spacing=5..9", "cannot follow a gradient"),
     ("dots:radius=5..x", "expected FROM..TO"),
     ("dots:radius=x..5", "expected number"),
     ("dots:radius=5..-1", "must be from 0"),
@@ -142,3 +142,62 @@ def test_bad_recipe_gradient(tmp_path, palette):
     bad = PaintLayer("lines", gradient=Gradient(to={"radius": 1}))
     with pytest.raises(RecipeError):
         save_recipe(dataclasses.replace(recipe, layers=(bad,)), tmp_path / "r.recipe.json")
+
+
+def _columns(image: Image.Image, x: int) -> int:
+    """Painted pixels in column ``x``."""
+    return sum(v > 127 for v in image.crop((x, 0, x + 1, image.height)).tobytes())
+
+
+def _tapered(name: str, mask: Image.Image, to: float, **kw) -> Image.Image:
+    from textlogoroator.themes import PaintColors
+
+    paint_set = get_paint_set(name)
+    params = paint_set.Params(**{"angle": 0.0, "spacing": 1000.0, **kw})  # one line, through the center
+    vary = GradientField(Gradient(), mask.getbbox()).vary(paint_set, params, {"width": to})
+    colors = PaintColors(background=(0, 0, 0), paint=(255, 0, 0), base=None)
+    return paint_set.paint(mask.size, mask, colors, params, vary=vary).getchannel("A")
+
+
+def _bar_mask() -> Image.Image:
+    mask = Image.new("L", (240, 100), 0)
+    mask.paste(255, (20, 10, 220, 90))
+    return mask
+
+
+@pytest.mark.parametrize("name, kw", [
+    ("lines", {}), ("lines", {"cap": "round"}), ("lines-stretch", {}), ("lines-stretch", {"cap": "pointed"}),
+])
+def test_line_width_tapers(name, kw):
+    alpha = _tapered(name, _bar_mask(), 10, width=40, **kw)
+    assert _columns(alpha, 24) == pytest.approx(40, abs=2)
+    assert _columns(alpha, 120) == pytest.approx(25, abs=2)
+    assert _columns(alpha, 216) == pytest.approx(10, abs=2)
+
+
+def test_tapered_caps_use_the_local_width():
+    left, _, right, _ = _tapered("lines-stretch", _bar_mask(), 10, width=40, cap="square").getbbox()
+    assert left == pytest.approx(0, abs=2) and right == pytest.approx(225, abs=2)
+
+
+def test_line_fades_to_nothing():
+    alpha = _tapered("lines-stretch", _bar_mask(), 0, width=40)
+    assert _columns(alpha, 30) > 30 and _columns(alpha, 219) == 0
+    assert _tapered("lines", _bar_mask(), 0, width=0).getbbox() is None
+
+
+def test_taper_touches_letters_by_its_local_thickness():
+    mask = Image.new("L", (240, 100), 0)
+    mask.paste(255, (20, 45, 60, 55))  # on the line, thick end
+    mask.paste(255, (180, 65, 220, 75))  # 15 px below the line, thin end
+    left, _, right, _ = _tapered("lines-stretch", mask, 4, width=40).getbbox()
+    assert left == pytest.approx(20, abs=2) and right == pytest.approx(60, abs=2)
+    *_, right, _ = _tapered("lines-stretch", mask, 40, width=40).getbbox()
+    assert right == pytest.approx(220, abs=2)
+
+
+@pytest.mark.parametrize("layer", ["lines:width=8..0", "lines:width=8..0,cap=round,overhang=3",
+                                   "lines-stretch:width=8..0", "lines-stretch:width=8..0,span=letter"])
+def test_tapered_lines_render(palette, layer):
+    left, right, *_ = _halves(_alpha(palette, layer))
+    assert left > 1.5 * right > 0

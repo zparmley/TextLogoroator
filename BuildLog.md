@@ -17,8 +17,8 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients fade opacity,
-size and rotation across the text. Repo is green:
-`uv run pytest` passes (244 passed, 0 failed).
+size, rotation and line width across the text. Repo is green:
+`uv run pytest` passes (255 passed, 0 failed).
 
 ### Living Docs
 
@@ -892,3 +892,42 @@ The user approved the gradient samples. Built stage 2 of
 - `src/textlogoroator/assets/icons/ramp.svg` — New.
 - `tests/test_ui.py` — Gradient control tests.
 - `docs/design.md`, `docs/plans/gradients.md` — GUI and status.
+
+## 2026-12-07.4 Tapered lines
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: paints, rendering, docs
+
+### Summary
+
+The `width` of `lines` and `lines-stretch` can now follow the layer gradient, so
+stripes taper. This was the first idea in **Saved for Later** in
+[docs/plans/gradients.md](docs/plans/gradients.md).
+
+### Outcomes
+
+- Tapered lines work in the GUI (ramp button beside **Width**), the CLI
+  (`width=8..0` in `--layer`) and recipes.
+- Renders without a gradient are byte-identical before and after, for all seven
+  paint sets. Rendered samples look correct.
+- Verification: `uv run pytest` passes (255 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-060**: A tapered stripe touches a letter by its thickness at that point,
+  not its largest thickness — Otherwise thin ends would reach letters that they
+  do not touch.
+- **D-061**: The minimum line `width` is now 0, which draws nothing — Lines can
+  then fade from or to nothing, as marks can (D-055).
+
+### Next Steps
+
+- Try the gradient controls by hand on macOS. Then choose the next idea from
+  **Saved for Later** in the plan.
+
+### Changelog
+
+- `src/textlogoroator/paints/lines.py` — `width_at` in `line_segments` and
+  `segment_polygons`; `Lines.paint` takes `vary`.
+- `tests/test_gradient.py` — Taper tests.
+- `docs/plans/gradients.md` — Tapered lines.

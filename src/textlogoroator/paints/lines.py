@@ -10,12 +10,17 @@ it) and a ``cap`` style for the segment ends.
 A stripe "touches" a letter where any part of its thickness covers the letter
 mask. Segments are found in a rotated copy of the mask where the stripes run
 horizontally, then drawn as polygons in canvas space.
+
+When ``width`` follows a gradient, stripes taper: ``vary(x, y)`` gives the params
+at each point along a stripe.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from PIL import Image, ImageChops, ImageDraw
@@ -34,7 +39,7 @@ class LinesParams:
     spacing: float = field(
         default=10.0, metadata={"unit": "px", "min": 1.0, "help": "Distance between line centers"}
     )
-    width: float = field(default=3.0, metadata={"unit": "px", "min": 0.5, "help": "Line thickness"})
+    width: float = field(default=3.0, metadata={"unit": "px", "min": 0.0, "gradient": True, "help": "Line thickness"})
     angle: float = field(
         default=45.0,
         metadata={"unit": "deg", "min": -360.0, "max": 360.0, "help": "Line angle (0 = horizontal)"},
@@ -68,6 +73,16 @@ class LinesStretchParams(LinesParams):
 
 
 Segment = tuple[float, float, float]  # (t across lines, s0, s1 along the line), canvas-centred
+Vary = Callable[[float, float], LinesParams]
+WidthAt = Callable[[float, float], float]  # (s, t) -> line thickness
+
+_TAPER_STEP = 8  # supersampled px between width samples along a tapered line
+_MIN_WIDTH = 0.5  # supersampled px; thinner parts are not drawn
+
+
+def _stops(s0: float, s1: float) -> list[float]:
+    n = max(1, math.ceil((s1 - s0) / _TAPER_STEP))
+    return [s0 + (s1 - s0) * i / n for i in range(n + 1)]
 
 
 def line_segments(
@@ -76,6 +91,7 @@ def line_segments(
     stretch: bool,
     offset: tuple[int, int] = (0, 0),
     canvas: tuple[int, int] | None = None,
+    width_at: WidthAt | None = None,
 ) -> list[Segment]:
     """Segments where each stripe's band touches the mask, before overhang and caps.
 
@@ -83,6 +99,7 @@ def line_segments(
     ``rotated_basis(params.angle)``. With ``stretch`` each stripe gives at most
     one segment, from its first to its last touch. A cropped ``mask`` needs its
     ``offset`` on the ``canvas``, so that stripes line up between letters.
+    With ``width_at``, stripes taper, and ``params.width`` is the largest thickness.
     """
     w, h = mask.size
     cx, cy = w / 2, h / 2
@@ -109,7 +126,19 @@ def line_segments(
         bottom = min(side, max(top + 1, math.ceil(row_t + half_width)))
         if top >= side or bottom <= 0:
             continue
-        row = _band_row(rotated, top, bottom)
+        if width_at is None:
+            row = _band_row(rotated, top, bottom)
+        else:
+            # Keep only the part of the band that the tapered stripe covers.
+            stops = [(i, width_at(i - half + ds, t) / 2) for i in _stops(0, side)]
+            stops = [(i, r) for i, r in stops if 2 * r >= _MIN_WIDTH]
+            if len(stops) < 2:
+                continue
+            shape = Image.new("L", (side, bottom - top), 0)
+            outline = [(i, row_t - r - top) for i, r in stops] + [(i, row_t + r - 1 - top) for i, r in reversed(stops)]
+            ImageDraw.Draw(shape).polygon(outline, fill=255)
+            band = ImageChops.darker(rotated.crop((0, top, side, bottom)), shape)
+            row = _band_row(band, 0, bottom - top)
         runs = [(m.start(), m.end()) for m in _RUN.finditer(row)]
         if not runs:
             continue
@@ -128,7 +157,7 @@ def _band_row(rotated: Image.Image, top: int, bottom: int) -> bytes:
 
 
 def segment_polygons(
-    segment: Segment, params: LinesParams, size: tuple[int, int]
+    segment: Segment, params: LinesParams, size: tuple[int, int], width_at: WidthAt | None = None
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float, float, float]]]:
     """Polygon (and end circles for round caps) for one segment, after overhang and cap."""
     t, s0, s1 = segment
@@ -136,21 +165,35 @@ def segment_polygons(
     s1 += params.overhang
     if s1 <= s0:
         return [], []
-    r = params.width / 2
+    half = {}  # half the thickness at each stop
+    if width_at is None:
+        r0 = r1 = params.width / 2
+    else:
+        # The width only grows or only shrinks along a line, so the visible part is one piece.
+        stops = [s for s in _stops(s0, s1) if width_at(s, t) >= _MIN_WIDTH]
+        if len(stops) < 2:
+            return [], []
+        s0, s1 = stops[0], stops[-1]
+        half = {s: width_at(s, t) / 2 for s in stops}
+        r0, r1 = half[s0], half[s1]
     if params.cap == "square":
-        s0, s1 = s0 - r, s1 + r
+        s0, s1 = s0 - r0, s1 + r1
+    half[s0], half[s1] = r0, r1
     cx, cy = size[0] / 2, size[1] / 2
     u, v = rotated_basis(params.angle)
 
     def pt(s: float, d: float) -> tuple[float, float]:
         return (cx + s * u[0] + (t + d) * v[0], cy + s * u[1] + (t + d) * v[1])
 
-    polygon = [pt(s0, -r), pt(s1, -r), pt(s1, r), pt(s0, r)]
+    along = sorted(half)
+    upper = [pt(s, -half[s]) for s in along]
+    lower = [pt(s, half[s]) for s in reversed(along)]
+    polygon = upper + lower
     circles: list[tuple[float, float, float, float]] = []
     if params.cap == "pointed":
-        polygon = [pt(s0, -r), pt(s1, -r), pt(s1 + r, 0), pt(s1, r), pt(s0, r), pt(s0 - r, 0)]
+        polygon = [*upper, pt(s1 + r1, 0), *lower, pt(s0 - r0, 0)]
     elif params.cap == "round":
-        for s in (s0, s1):
+        for s, r in ((s0, r0), (s1, r1)):
             x, y = pt(s, 0)
             circles.append((x - r, y - r, x + r, y + r))
     return polygon, circles
@@ -172,15 +215,35 @@ class Lines:
         colors: PaintColors,
         params: LinesParams,
         letters: Letters | None = None,
+        vary: Vary | None = None,
     ) -> Image.Image:
         layer = Image.new("RGBA", size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
         fill = (*colors.paint, 255)
-        if self.needs_clip(params):
+        width_at = None
+        if vary is not None:
+            u, v = rotated_basis(params.angle)
+            cx, cy = size[0] / 2, size[1] / 2
+
+            def width_at(s: float, t: float) -> float:
+                return vary(cx + s * u[0] + t * v[0], cy + s * u[1] + t * v[1]).width
+
+            # A gradient is at its ends in two of the corners.
+            widest = max(vary(x, y).width for x in (0, size[0]) for y in (0, size[1]))
+            params = dataclasses.replace(params, width=widest)
+        if params.width < _MIN_WIDTH / 2:
+            return layer
+        if self.needs_clip(params) and width_at is None:
             self._paint_stripes(draw, size, params, fill)
             return layer
-        for segment in self._segments(size, mask, params, letters):
-            polygon, circles = segment_polygons(segment, params, size)
+        if self.needs_clip(params):
+            half = math.hypot(*size) / 2
+            n = math.ceil((half + params.width) / params.spacing)
+            segments = [(k * params.spacing, -half, half) for k in range(-n, n + 1)]
+        else:
+            segments = self._segments(size, mask, params, letters, width_at)
+        for segment in segments:
+            polygon, circles = segment_polygons(segment, params, size, width_at)
             if polygon:
                 draw.polygon(polygon, fill=fill)
             for box in circles:
@@ -188,9 +251,14 @@ class Lines:
         return layer
 
     def _segments(
-        self, size: tuple[int, int], mask: Image.Image, params: LinesParams, letters: Letters | None
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        params: LinesParams,
+        letters: Letters | None,
+        width_at: WidthAt | None,
     ) -> list[Segment]:
-        return line_segments(mask, params, self.stretch)
+        return line_segments(mask, params, self.stretch, width_at=width_at)
 
     @staticmethod
     def _paint_stripes(draw: ImageDraw.ImageDraw, size: tuple[int, int], params: LinesParams, fill) -> None:
@@ -215,16 +283,21 @@ class LinesStretch(Lines):
     stretch = True
 
     def _segments(
-        self, size: tuple[int, int], mask: Image.Image, params: LinesStretchParams, letters: Letters | None
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        params: LinesStretchParams,
+        letters: Letters | None,
+        width_at: WidthAt | None,
     ) -> list[Segment]:
         if params.span == "text":
-            return super()._segments(size, mask, params, letters)
+            return super()._segments(size, mask, params, letters, width_at)
         if letters is None:
             raise ValueError("span='letter' needs letter masks")
         return [
             segment
             for letter in letters()
-            for segment in line_segments(letter.mask, params, True, letter.offset, size)
+            for segment in line_segments(letter.mask, params, True, letter.offset, size, width_at)
         ]
 
 

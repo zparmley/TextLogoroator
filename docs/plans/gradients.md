@@ -24,6 +24,7 @@ To get two different fades, duplicate the layer.
 |---|---|
 | `opacity` | All |
 | `radius` | `dots` |
+| `width` | `lines`, `lines-stretch` |
 | `size` | `crosses`, `hashes`, `stars`, `glyphs` |
 | `rotation` | `crosses`, `hashes`, `stars`, `glyphs` |
 
@@ -42,11 +43,13 @@ To get two different fades, duplicate the layer.
   A fade still fits when the text or font changes.
 - **Midpoint**: 50 % is an even fade. Other values bend the fade smoothly, with
   no hard break.
-- **Shrinking to nothing**: `size` and `radius` can fade to 0.
+- **Shrinking to nothing**: `size`, `radius` and `width` can fade to 0.
 - **Whole marks**: each mark takes its size and rotation from its center, so
   shapes do not distort. Opacity fades smoothly through marks.
 - **Line thickness**: when `size` fades, the line widths in `crosses` and
   `hashes` shrink with the mark. The largest mark has the set width.
+- **Tapered lines**: when `width` fades, each stripe tapers. Caps and the letters
+  that a stripe touches depend on its thickness at that point.
 - **Offset**: the gradient moves with the layer, so a duplicated drop shadow
   fades in the same way.
 - **Compatibility**: existing recipes, and logos without a gradient, render
@@ -95,11 +98,10 @@ The gradient is saved with its layer.
    stage 2, because the look is cheaper to change at that point.
 2. **GUI**: toggles, From → To fields, and the gradient bar. (Done. The bar also
    has Start, Mid and End number fields, for exact values and keyboard use.)
+3. **Tapered line width** for `lines` and `lines-stretch`. (Done.)
 
 ## Saved for Later
 
-- **Tapered line width** for `lines` and `lines-stretch`. Until then, these
-  paint sets support only the opacity fade. This needs new drawing code.
 - **Spacing**. When spacing changes across a grid, rows and columns no longer
   line up. The user chose to start with size instead (the halftone look:
   even spacing, marks that grow or shrink). Two approaches remain:
