@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from textlogoroator.blend import blend_steps
 from textlogoroator.gradient import SETTINGS, Gradient
 
 _RAMP_ICON = Path(__file__).resolve().parents[2] / "assets" / "icons" / "ramp.svg"
@@ -144,7 +145,7 @@ class GradientBar(QWidget):
         super().__init__(parent)
         self.gradient = Gradient()
         self._dragging: str | None = None
-        self._colors = (_FROM_COLOR, _TO_COLOR)
+        self.set_colors(None)
         self.setFixedHeight(self.BAR_HEIGHT + 14)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
@@ -156,7 +157,8 @@ class GradientBar(QWidget):
 
     def set_colors(self, colors: tuple[QColor, QColor] | None) -> None:
         """Show a color fade; ``None`` shows the neutral blue."""
-        self._colors = colors or (_FROM_COLOR, _TO_COLOR)
+        start, end = colors or (_FROM_COLOR, _TO_COLOR)
+        self._steps = [QColor(*rgb) for rgb in blend_steps(start.getRgb()[:3], end.getRgb()[:3])]
         self.update()
 
     # ---- geometry -------------------------------------------------------
@@ -222,9 +224,7 @@ class GradientBar(QWidget):
         painter.setClipPath(outline)
         for x in range(int(bar.left()), int(bar.right()) + 1):
             t = self.gradient.position((x - bar.left()) / bar.width())
-            a, b = self._colors
-            color = QColor(*(round(p + (q - p) * t) for p, q in zip(a.getRgb()[:3], b.getRgb()[:3])))
-            painter.fillRect(x, 0, 1, self.BAR_HEIGHT, color)
+            painter.fillRect(x, 0, 1, self.BAR_HEIGHT, self._steps[round(t * 255)])
         painter.restore()
         painter.setPen(QPen(QColor("#C6CDD8"), 1))
         painter.drawPath(outline)

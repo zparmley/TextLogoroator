@@ -16,6 +16,7 @@ from typing import Any
 
 from PIL import Image
 
+from textlogoroator.blend import blend_steps
 from textlogoroator.paints import PaintError, PaintSet, param_fields
 from textlogoroator.paints._grid import rotated_basis
 from textlogoroator.themes import RGB
@@ -109,7 +110,9 @@ class GradientField:
 
     def colors(self, size: tuple[int, int], start: RGB, end: RGB) -> Image.Image:
         """``"RGB"`` image that fades from ``start`` to ``end``."""
-        return Image.composite(Image.new("RGB", size, end), Image.new("RGB", size, start), self.alpha(size, 0, 100))
+        progress = self.alpha(size, 0, 100)
+        channels = zip(*blend_steps(start, end))
+        return Image.merge("RGB", [progress.point(list(channel)) for channel in channels])
 
     def vary(self, paint_set: PaintSet, params: Any, to: Mapping[str, float]) -> Callable[[float, float], Any]:
         """Return a function that gives the params at a canvas point. ``to`` lengths are already scaled."""

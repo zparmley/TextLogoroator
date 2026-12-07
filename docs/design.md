@@ -435,6 +435,7 @@ src/textlogoroator/
   render.py          render_logo, text mask, compositing
   fonts.py           system font index, Family:Style resolution, default font
   recipes.py         Recipe, load_recipe, save_recipe
+  blend.py           vivid color blending (OKLCH)
   gradient.py        Gradient, GradientField (layer settings that fade)
   themes.py          Palette, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry

@@ -18,7 +18,7 @@ offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients fade color,
 opacity, size, rotation and line width across the text. Repo is green:
-`uv run pytest` passes (267 passed, 0 failed).
+`uv run pytest` passes (333 passed, 0 failed).
 
 ### Living Docs
 
@@ -978,3 +978,46 @@ gradient. The user chose this from **Saved for Later** in
   colors. `ui/main_window.py` — Color fade controls.
 - `tests/test_color_fade.py` — New. `tests/test_ui.py` — Color fade test.
 - `docs/design.md`, `docs/plans/gradients.md` — Color fades.
+
+## 2026-12-07.6 Vivid color blending
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, gui, docs
+
+### Summary
+
+Color fades now blend in OKLCH, because contrasting colors turned muddy in the
+middle. The user asked for the change.
+
+### Outcomes
+
+- Orange to teal passes through gold and green, not gray-brown. The GUI gradient
+  bar uses the same blend.
+- Verification: `uv run pytest` passes (333 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-064**: Blend colors in OKLCH, with the hue turning the short way — The
+  middle stays vivid. The fade can show hues that are not in the theme.
+  (Rejected: OKLab, which still passes through gray between opposite colors;
+  Supersedes D-062)
+
+### Findings
+
+- Dead end: reducing the chroma of colors that a screen cannot show makes a
+  jump of up to 57 levels next to pure blue. Clipping each RGB channel is
+  smooth.
+- Session 2026-12-07.5 suggested OKLab. OKLab mixes opposite hues through gray,
+  so OKLCH is necessary.
+
+### Next Steps
+
+- Try the gradient controls by hand on macOS. Then choose the next idea from
+  **Saved for Later** in the plan.
+
+### Changelog
+
+- `src/textlogoroator/blend.py` — New: `blend_steps`.
+- `src/textlogoroator/gradient.py`, `ui/widgets/gradient_editor.py` — Use it.
+- `tests/test_blend.py` — New.
+- `docs/design.md`, `docs/plans/gradients.md` — Color blending.

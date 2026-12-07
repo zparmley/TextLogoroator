@@ -49,6 +49,8 @@ To get two different fades, duplicate the layer.
   shapes do not distort. Opacity fades smoothly through marks.
 - **Line thickness**: when `size` fades, the line widths in `crosses` and
   `hashes` shrink with the mark. The largest mark has the set width.
+- **Color**: colors blend in OKLCH. The hue turns the short way around the color
+  wheel, so the middle stays vivid, and can show hues that are not in the theme.
 - **Tapered lines**: when `width` fades, each stripe tapers. Caps and the letters
   that a stripe touches depend on its thickness at that point.
 - **Offset**: the gradient moves with the layer, so a duplicated drop shadow
