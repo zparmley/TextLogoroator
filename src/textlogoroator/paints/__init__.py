@@ -10,8 +10,10 @@ A paint set is an object registered in ``PAINT_SETS``. Each paint set has:
     ``min`` / ``max``  inclusive numeric bounds checked by ``validate_params``.
     ``choices`` allowed values for ``str`` fields.
     ``help``    one-line description for CLI help and GUI tooltips.
-- ``paint(size, mask, colors, params) -> RGBA Image``: draws the pattern on a
+- ``paint(size, mask, colors, params, letters) -> RGBA Image``: draws the pattern on a
   transparent canvas of ``size``. ``params`` lengths are already scaled.
+  ``letters()`` returns one ``LetterMask`` per visible character (computed on
+  first use); most paint sets ignore it.
 - ``needs_clip(params) -> bool``: ``True`` if the renderer must clip the
   layer to the letter mask; ``False`` if the paint set placed marks itself.
 """
@@ -19,11 +21,22 @@ A paint set is an object registered in ``PAINT_SETS``. Each paint set has:
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Protocol
+from collections.abc import Callable
+from typing import Any, NamedTuple, Protocol
 
 from PIL import Image
 
 from textlogoroator.themes import PaintColors
+
+
+class LetterMask(NamedTuple):
+    """One character's ``"L"`` mask, cropped; ``offset`` is its top-left on the canvas."""
+
+    mask: Image.Image
+    offset: tuple[int, int]
+
+
+Letters = Callable[[], list[LetterMask]]
 
 
 class PaintSet(Protocol):
@@ -31,7 +44,12 @@ class PaintSet(Protocol):
     Params: type
 
     def paint(
-        self, size: tuple[int, int], mask: Image.Image, colors: PaintColors, params: Any
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        colors: PaintColors,
+        params: Any,
+        letters: Letters | None = None,
     ) -> Image.Image: ...
 
     def needs_clip(self, params: Any) -> bool: ...

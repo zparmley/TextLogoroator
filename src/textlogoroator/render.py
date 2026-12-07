@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+import unicodedata
+from functools import cache
 
 from PIL import Image, ImageChops, ImageDraw
 
 from textlogoroator.fonts import load_font
-from textlogoroator.paints import get_paint_set, scale_params, validate_params
+from textlogoroator.paints import LetterMask, get_paint_set, scale_params, validate_params
 from textlogoroator.spec import LogoSpec
 from textlogoroator.themes import resolve_colors
 
@@ -16,13 +18,8 @@ class RenderError(ValueError):
     """Raised when a LogoSpec cannot be rendered."""
 
 
-def text_mask(spec: LogoSpec, supersample: int | None = None) -> tuple[Image.Image, tuple[int, int]]:
-    """Render the text as an ``"L"`` mask at ``supersample`` x output size.
-
-    Returns ``(mask, output_size)``. The mask size is exactly ``output_size * supersample``.
-    Multi-line text (``\\n``) is centre-aligned.
-    """
-    ss = spec.supersample if supersample is None else supersample
+def _layout(spec: LogoSpec, ss: int):
+    """Return ``(font, origin, canvas_size, output_size)`` for the text at ``ss`` x output size."""
     if ss < 1:
         raise RenderError(f"supersample must be at least 1, got {ss}")
     if not spec.text.strip():
@@ -38,11 +35,59 @@ def text_mask(spec: LogoSpec, supersample: int | None = None) -> tuple[Image.Ima
     out_w = math.ceil(text_w / ss) + 2 * spec.padding
     out_h = math.ceil(text_h / ss) + 2 * spec.padding
     canvas = (out_w * ss, out_h * ss)
-
-    mask = Image.new("L", canvas, 0)
     origin = ((canvas[0] - text_w) / 2 - left, (canvas[1] - text_h) / 2 - top)
+    return font, origin, canvas, (out_w, out_h)
+
+
+def text_mask(spec: LogoSpec, supersample: int | None = None) -> tuple[Image.Image, tuple[int, int]]:
+    """Render the text as an ``"L"`` mask at ``supersample`` x output size.
+
+    Returns ``(mask, output_size)``. The mask size is exactly ``output_size * supersample``.
+    Multi-line text (``\\n``) is centre-aligned.
+    """
+    ss = spec.supersample if supersample is None else supersample
+    font, origin, canvas, out_size = _layout(spec, ss)
+    mask = Image.new("L", canvas, 0)
     ImageDraw.Draw(mask).multiline_text(origin, spec.text, font=font, fill=255, align="center")
-    return mask, (out_w, out_h)
+    return mask, out_size
+
+
+def _clusters(line: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of each character, keeping combining marks with their base."""
+    spans: list[tuple[int, int]] = []
+    for i, ch in enumerate(line):
+        if spans and unicodedata.category(ch).startswith("M"):
+            spans[-1] = (spans[-1][0], i + 1)
+        else:
+            spans.append((i, i + 1))
+    return spans
+
+
+def letter_masks(spec: LogoSpec, supersample: int | None = None) -> list[LetterMask]:
+    """One cropped mask per visible character, placed as in ``text_mask``.
+
+    Assumes left-to-right text without ligatures (Pillow's basic layout).
+    """
+    ss = spec.supersample if supersample is None else supersample
+    font, (ox, oy), canvas, _ = _layout(spec, ss)
+    lines = spec.text.split("\n")
+    # Mirrors ImageDraw.multiline_text(align="center") with its default spacing of 4.
+    probe = ImageDraw.Draw(Image.new("L", (1, 1)))
+    line_height = probe.textbbox((0, 0), "A", font=font)[3] + 4
+    widths = [font.getlength(line) for line in lines]
+    masks: list[LetterMask] = []
+    for row, line in enumerate(lines):
+        x0 = ox + (max(widths) - widths[row]) / 2
+        for start, end in _clusters(line):
+            cluster = line[start:end]
+            # Measure with the preceding text so that kerning is included.
+            x = x0 + font.getlength(line[:end]) - font.getlength(cluster)
+            mask = Image.new("L", canvas, 0)
+            ImageDraw.Draw(mask).text((x, oy + row * line_height), cluster, font=font, fill=255)
+            box = mask.getbbox()
+            if box is not None:
+                masks.append(LetterMask(mask.crop(box), box[:2]))
+    return masks
 
 
 def render_logo(spec: LogoSpec) -> Image.Image:
@@ -61,6 +106,7 @@ def render_logo(spec: LogoSpec) -> Image.Image:
     ss = spec.supersample
     mask, out_size = text_mask(spec, ss)
     canvas = mask.size
+    letters = cache(lambda: letter_masks(spec, ss))  # only computed if a paint set asks
 
     bg_alpha = 0 if spec.transparent else 255
     image = Image.new("RGBA", canvas, (*base_colors.background, bg_alpha))
@@ -71,7 +117,7 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         image.alpha_composite(base)
 
     for paint_set, params, layer_colors in resolved_layers:
-        painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss))
+        painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss), letters)
         if paint_set.needs_clip(params):
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
         image.alpha_composite(painted)

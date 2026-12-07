@@ -2,7 +2,8 @@
 
 ``lines`` paints a stripe wherever it crosses a letter. ``lines-stretch`` paints
 each stripe as one segment from the first letter it touches to the last one,
-across the gaps between letters. Both take an ``overhang`` that moves each
+across the gaps between letters; with ``span="letter"`` each stripe is instead
+stretched inside each character separately. Both take an ``overhang`` that moves each
 segment end along the line (positive: past the letter edge; negative: short of
 it) and a ``cap`` style for the segment ends.
 
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageChops, ImageDraw
 
-from textlogoroator.paints import register
+from textlogoroator.paints import Letters, register
 from textlogoroator.paints._grid import rotated_basis
 from textlogoroator.themes import PaintColors
 
@@ -57,22 +58,39 @@ class LinesParams:
 
 @dataclass(frozen=True)
 class LinesStretchParams(LinesParams):
-    pass
+    span: str = field(
+        default="text",
+        metadata={
+            "choices": ("text", "letter"),
+            "help": "text: stretch each line across the whole text; letter: across each character separately",
+        },
+    )
 
 
 Segment = tuple[float, float, float]  # (t across lines, s0, s1 along the line), canvas-centred
 
 
-def line_segments(mask: Image.Image, params: LinesParams, stretch: bool) -> list[Segment]:
+def line_segments(
+    mask: Image.Image,
+    params: LinesParams,
+    stretch: bool,
+    offset: tuple[int, int] = (0, 0),
+    canvas: tuple[int, int] | None = None,
+) -> list[Segment]:
     """Segments where each stripe's band touches the mask, before overhang and caps.
 
     ``s`` and ``t`` are measured from the canvas centre along ``u`` and ``v`` of
     ``rotated_basis(params.angle)``. With ``stretch`` each stripe gives at most
-    one segment, from its first to its last touch.
+    one segment, from its first to its last touch. A cropped ``mask`` needs its
+    ``offset`` on the ``canvas``, so that stripes line up between letters.
     """
     w, h = mask.size
     cx, cy = w / 2, h / 2
     u, v = rotated_basis(params.angle)
+    # Mask centre relative to the canvas centre, along u (ds) and v (dt).
+    full_w, full_h = canvas or mask.size
+    dx, dy = offset[0] + cx - full_w / 2, offset[1] + cy - full_h / 2
+    ds, dt = dx * u[0] + dy * u[1], dx * v[0] + dy * v[1]
     half_width = params.width / 2
     side = math.ceil(math.hypot(w, h)) + 2 * math.ceil(half_width) + 2
     half = side / 2
@@ -82,11 +100,13 @@ def line_segments(mask: Image.Image, params: LinesParams, stretch: bool) -> list
     rotated = binary.transform((side, side), Image.Transform.AFFINE, affine, Image.Resampling.NEAREST)
 
     segments: list[Segment] = []
-    n = math.ceil(half / params.spacing) + 1
-    for k in range(-n, n + 1):
+    first = math.floor((dt - half) / params.spacing)
+    last = math.ceil((dt + half) / params.spacing)
+    for k in range(first, last + 1):
         t = k * params.spacing
-        top = max(0, math.floor(half + t - half_width))
-        bottom = min(side, max(top + 1, math.ceil(half + t + half_width)))
+        row_t = half + t - dt
+        top = max(0, math.floor(row_t - half_width))
+        bottom = min(side, max(top + 1, math.ceil(row_t + half_width)))
         if top >= side or bottom <= 0:
             continue
         row = _band_row(rotated, top, bottom)
@@ -95,7 +115,7 @@ def line_segments(mask: Image.Image, params: LinesParams, stretch: bool) -> list
             continue
         if stretch:
             runs = [(runs[0][0], runs[-1][1])]
-        segments.extend((t, a - half, b - half) for a, b in runs)
+        segments.extend((t, a - half + ds, b - half + ds) for a, b in runs)
     return segments
 
 
@@ -146,7 +166,12 @@ class Lines:
         return not self.stretch and params.overhang == 0 and params.cap == "butt"
 
     def paint(
-        self, size: tuple[int, int], mask: Image.Image, colors: PaintColors, params: LinesParams
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        colors: PaintColors,
+        params: LinesParams,
+        letters: Letters | None = None,
     ) -> Image.Image:
         layer = Image.new("RGBA", size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
@@ -154,13 +179,18 @@ class Lines:
         if self.needs_clip(params):
             self._paint_stripes(draw, size, params, fill)
             return layer
-        for segment in line_segments(mask, params, self.stretch):
+        for segment in self._segments(size, mask, params, letters):
             polygon, circles = segment_polygons(segment, params, size)
             if polygon:
                 draw.polygon(polygon, fill=fill)
             for box in circles:
                 draw.ellipse(box, fill=fill)
         return layer
+
+    def _segments(
+        self, size: tuple[int, int], mask: Image.Image, params: LinesParams, letters: Letters | None
+    ) -> list[Segment]:
+        return line_segments(mask, params, self.stretch)
 
     @staticmethod
     def _paint_stripes(draw: ImageDraw.ImageDraw, size: tuple[int, int], params: LinesParams, fill) -> None:
@@ -183,6 +213,19 @@ class LinesStretch(Lines):
     name = "lines-stretch"
     Params = LinesStretchParams
     stretch = True
+
+    def _segments(
+        self, size: tuple[int, int], mask: Image.Image, params: LinesStretchParams, letters: Letters | None
+    ) -> list[Segment]:
+        if params.span == "text":
+            return super()._segments(size, mask, params, letters)
+        if letters is None:
+            raise ValueError("span='letter' needs letter masks")
+        return [
+            segment
+            for letter in letters()
+            for segment in line_segments(letter.mask, params, True, letter.offset, size)
+        ]
 
 
 register(Lines())

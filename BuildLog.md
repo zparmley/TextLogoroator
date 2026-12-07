@@ -12,9 +12,9 @@ interpret this file.
 
 CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
 and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
-(lines take `overhang` and `cap`), using installed system fonts
+(lines take `overhang` and `cap`; `lines-stretch` takes `span`), using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Repo is green:
-`uv run pytest` passes (104 passed, 0 failed).
+`uv run pytest` passes (112 passed, 0 failed).
 
 ### Living Docs
 
@@ -37,7 +37,7 @@ and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
   toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**),
   clipboard, and resizing.
-- Try `lines-stretch`, `overhang` and `cap` in the GUI on real logos. Check
+- Try `lines-stretch`, `span`, `overhang` and `cap` in the GUI on real logos. Check
   that `overhang` measured along the line looks right at steep angles; if
   not, consider measuring it straight out from the letter edge (D-033).
 - Decide whether layers need per-layer opacity or additional paint sets.
@@ -541,3 +541,49 @@ CLI and GUI needed no changes.
 - `docs/design.md` — `lines` params, `lines-stretch`, segment method,
   `needs_clip` in the protocol; layout and testing notes. `README.md` —
   `lines-stretch` example.
+
+## 2026-12-06.0 Per-letter lines-stretch
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, paints, cli, gui, docs
+
+### Summary
+
+Added `span` to `lines-stretch`. `span=letter` stretches each line inside each
+character separately. The default, `span=text`, stretches across the whole
+text as before.
+
+### Outcomes
+
+- `--lines-stretch-span letter`, `--layer lines-stretch:span=letter` and a GUI
+  **Span** field work.
+- A default `lines-stretch` render is byte-identical before and after.
+- Verification: `uv run pytest` passes (112 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-037**: Per-letter stretch is a `span` option on `lines-stretch`, not a
+  new paint set (the user left the choice open and suggested the name
+  `lines-stretch-mono`) — All other params are the same, and "mono" could be
+  confused with "monotone".
+- **D-038**: The renderer passes paint sets a lazy `letters()` callable that
+  returns one mask for each character — Letters cannot be recovered from the
+  text mask: "i" has two parts, and kerned letters can join.
+
+### Findings
+
+- Letter masks rebuilt the text mask with no pixel differing by more than 50%
+  in Helvetica Neue, Avenir Next, Zapfino and Times New Roman Italic, with two
+  lines and kerned pairs.
+- Pillow here has no Raqm, so it uses basic layout. With Raqm, ligatures and
+  right-to-left text could misplace letter masks.
+
+### Changelog
+
+- `src/textlogoroator/render.py` — `_layout`, `letter_masks`.
+- `src/textlogoroator/paints/__init__.py` — `LetterMask`, `Letters`; `paint`
+  takes `letters`. `paints/dots.py` — Accepts and ignores `letters`.
+- `src/textlogoroator/paints/lines.py` — `span`; `line_segments` accepts
+  cropped masks.
+- `tests/test_lines.py` — Span and letter mask tests.
+- `docs/design.md` — `span` and letter masks.

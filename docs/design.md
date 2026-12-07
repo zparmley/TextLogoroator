@@ -127,7 +127,9 @@ class PaintSet(Protocol):
     name: str
     Params: type  # frozen dataclass; field defaults are the CLI/GUI defaults
     def paint(self, size: tuple[int, int], mask: Image.Image,
-              colors: PaintColors, params: Any) -> Image.Image: ...  # RGBA
+              colors: PaintColors, params: Any,
+              letters: Callable[[], list[LetterMask]] | None = None,
+              ) -> Image.Image: ...  # RGBA
     def needs_clip(self, params: Any) -> bool: ...  # renderer clips to the mask
 ```
 
@@ -167,7 +169,17 @@ then capped.
 **`lines-stretch`**: Parallel stripes, each drawn as one segment from the
 first letter it touches to the last, across the gaps between letters and
 through counters (the hole in an "O"). Stripes that touch no letter are not
-drawn. It has the same params as `lines`. It is never clipped.
+drawn. It is never clipped. It has the same params as `lines`, and:
+
+| Param | Default | Meaning |
+|---|---|---|
+| `span` | `text` | `text`: stretch each line across the whole text. `letter`: stretch it inside each character separately; lines still align between characters. |
+
+For `span=letter`, the renderer gives paint sets a `letters()` callable that
+returns one cropped mask for each visible character (`render.letter_masks`),
+computed on first use. It places characters as `ImageDraw.multiline_text`
+does, including kerning, and keeps combining marks with their base. It assumes
+left-to-right text without ligatures.
 
 How segments are found (`paints/lines.py`):
 

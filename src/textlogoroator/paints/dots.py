@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw
 
-from textlogoroator.paints import register
+from textlogoroator.paints import Letters, register
 from textlogoroator.paints._grid import grid_points
 from textlogoroator.themes import PaintColors
 
@@ -40,7 +40,12 @@ class Dots:
         return params.placement == "clip"
 
     def paint(
-        self, size: tuple[int, int], mask: Image.Image, colors: PaintColors, params: DotsParams
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        colors: PaintColors,
+        params: DotsParams,
+        letters: Letters | None = None,
     ) -> Image.Image:
         w, h = size
         layer = Image.new("RGBA", size, (0, 0, 0, 0))

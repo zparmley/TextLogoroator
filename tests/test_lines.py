@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import pytest
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from textlogoroator.cli import main, parse_layer_spec, render_argv
-from textlogoroator.paints import PAINT_SETS, get_paint_set
-from textlogoroator.paints.lines import LinesParams, line_segments, segment_polygons
-from textlogoroator.render import render_logo, text_mask
+from textlogoroator.paints import PAINT_SETS, LetterMask, get_paint_set
+from textlogoroator.paints.lines import LinesParams, LinesStretchParams, line_segments, segment_polygons
+from textlogoroator.render import letter_masks, render_logo, text_mask
 from textlogoroator.spec import LogoSpec, PaintLayer
 from textlogoroator.themes import PaintColors, load_theme
 
@@ -25,6 +25,10 @@ def _two_boxes() -> Image.Image:
 
 def _horizontal(**kw) -> LinesParams:
     return LinesParams(**{"spacing": 10.0, "width": 4.0, "angle": 0.0, **kw})
+
+
+def _stretch(**kw) -> LinesStretchParams:
+    return LinesStretchParams(**{"spacing": 10.0, "width": 4.0, "angle": 0.0, **kw})
 
 
 def _paint(name: str, mask: Image.Image, params) -> Image.Image:
@@ -77,9 +81,9 @@ def test_overhang_and_caps_geometry():
 
 def test_stretch_bridges_gap_and_overhang_moves_ends():
     mask = _two_boxes()
-    assert _row_span(_paint("lines-stretch", mask, _horizontal()), 50) == (40, 160)
-    assert _row_span(_paint("lines-stretch", mask, _horizontal(overhang=8.0)), 50) == (32, 168)
-    assert _row_span(_paint("lines-stretch", mask, _horizontal(overhang=-8.0)), 50) == (48, 152)
+    assert _row_span(_paint("lines-stretch", mask, _stretch()), 50) == (40, 160)
+    assert _row_span(_paint("lines-stretch", mask, _stretch(overhang=8.0)), 50) == (32, 168)
+    assert _row_span(_paint("lines-stretch", mask, _stretch(overhang=-8.0)), 50) == (48, 152)
     # Plain lines leave the gap between letters empty, even with overhang.
     alpha = _paint("lines", mask, _horizontal(overhang=8.0))
     assert _row_span(alpha, 50) == (32, 168)
@@ -128,3 +132,60 @@ def test_cli_flags_and_layer_round_trip(theme_file, tmp_path):
     args = render_argv(spec, theme_file, "out.png")
     specs = [args[i + 1] for i, tok in enumerate(args) if tok == "--layer"]
     assert parse_layer_spec(specs[0]) == layer
+
+
+def _box_letters() -> list[LetterMask]:
+    box = Image.new("L", (40, 40), 255)
+    return [LetterMask(box, (40, 30)), LetterMask(box, (120, 30))]
+
+
+def test_stretch_span_letter_stops_at_each_letter():
+    mask = _two_boxes()
+    params = get_paint_set("lines-stretch").Params(spacing=10.0, width=4.0, angle=0.0, overhang=8.0, span="letter")
+    colors = PaintColors(background=(0, 0, 0), paint=FILL, base=None)
+    alpha = get_paint_set("lines-stretch").paint(SIZE, mask, colors, params, _box_letters).getchannel("A")
+    # Resampling a cropped mask can shift ends by half a (supersampled) pixel.
+    assert _row_span(alpha.crop((0, 0, 100, 100)), 50) == pytest.approx((32, 88), abs=1)
+    assert _row_span(alpha.crop((100, 0, 200, 100)), 50) == pytest.approx((12, 68), abs=1)
+    assert alpha.getpixel((100, 50)) == 0
+    # Solid letters: the cropped letters give the same stripes as the full mask.
+    cropped = [s for m, o in _box_letters() for s in line_segments(m, params, True, o, SIZE)]
+    full = line_segments(mask, params, stretch=False)
+    assert len(cropped) == len(full)
+    for a, b in zip(sorted(cropped), sorted(full)):
+        assert a == pytest.approx(b, abs=0.5)
+
+
+def test_stretch_span_letter_bridges_counter():
+    ring = Image.new("L", (40, 40), 255)
+    ImageDraw.Draw(ring).rectangle((10, 10, 29, 29), fill=0)
+    segments = line_segments(ring, _horizontal(), True, (40, 30), SIZE)
+    [(_, s0, s1)] = [seg for seg in segments if seg[0] == 0]
+    assert (s0, s1) == pytest.approx((-60.0, -20.0), abs=0.5)
+
+
+@pytest.mark.parametrize("text", ["AVATo", "To\nWaves i", "A b", "éx"])
+def test_letter_masks_rebuild_text_mask(palette, text):
+    spec = LogoSpec(palette=palette, text=text, size=80, supersample=2, font="Orbitron:Black")
+    mask, _ = text_mask(spec)
+    union = Image.new("L", mask.size, 0)
+    for letter, offset in letter_masks(spec):
+        placed = Image.new("L", mask.size, 0)
+        placed.paste(letter, offset)
+        union = ImageChops.lighter(union, placed)
+    # Equal up to anti-aliasing and 1 px of rounding.
+    diff = ImageChops.difference(union, mask).point(lambda v: 255 if v > 128 else 0)
+    assert diff.filter(ImageFilter.MinFilter(3)).getbbox() is None
+
+
+def test_letter_masks_skip_spaces(palette):
+    assert len(letter_masks(LogoSpec(palette=palette, text="A b\nc", size=40))) == 3
+
+
+def test_span_letter_render_and_layer_spec(palette):
+    layer = parse_layer_spec("lines-stretch:span=letter,angle=0")
+    assert layer.params.span == "letter"
+    spec = LogoSpec(palette=palette, text="HH", size=80, layers=(layer,))
+    per_letter = render_logo(spec)
+    whole = render_logo(LogoSpec(palette=palette, text="HH", size=80, layers=(parse_layer_spec("lines-stretch:angle=0"),)))
+    assert per_letter.size == whole.size and per_letter.tobytes() != whole.tobytes()
