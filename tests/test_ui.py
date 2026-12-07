@@ -364,3 +364,22 @@ def test_eye_toggles_layer(window, qapp):
         assert not view.item(1).font().italic() and "hide" in view.item(1).toolTip()
     finally:
         qapp.setStyleSheet("")
+
+
+def test_drop_shadow_offset(window, tmp_path):
+    window.duplicate_layer()
+    window.move_layer_down()
+    window.offset_spins["offset_x"].setValue(6)
+    window.offset_spins["offset_y"].setValue(-8)
+    shadow, top = window.current_spec().layers
+    assert (shadow.offset_x, shadow.offset_y) == (6, -8)
+    assert (top.offset_x, top.offset_y) == (0, 0)
+    window.layer_list.setCurrentRow(0)
+    assert window.offset_spins["offset_x"].value() == 0
+    window.layer_list.setCurrentRow(1)
+    assert window.offset_spins["offset_y"].value() == -8
+    window.duplicate_layer()
+    assert window.current_spec().layers[1].offset_x == 6
+    before = window.current_spec()
+    assert window.open_recipe(window.save_recipe(tmp_path / "r.recipe.json"))
+    assert window.current_spec().layers == before.layers

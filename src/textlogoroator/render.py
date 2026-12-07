@@ -97,9 +97,11 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         paint_set = get_paint_set(layer.paint)
         params = layer.params if layer.params is not None else paint_set.Params()
         validate_params(paint_set, params)
+        if not (math.isfinite(layer.offset_x) and math.isfinite(layer.offset_y)):
+            raise RenderError("Layer offsets must be finite numbers")
         layer_colors = resolve_colors(spec.palette, spec.background_role, layer.role, spec.base_role)
         if layer.visible:
-            resolved_layers.append((paint_set, params, layer_colors))
+            resolved_layers.append((layer, paint_set, params, layer_colors))
 
     base_colors = resolve_colors(spec.palette, spec.background_role, None, spec.base_role)
 
@@ -116,10 +118,16 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         base.putalpha(mask)
         image.alpha_composite(base)
 
-    for paint_set, params, layer_colors in resolved_layers:
+    for layer, paint_set, params, layer_colors in resolved_layers:
         painted = paint_set.paint(canvas, mask, layer_colors, scale_params(paint_set, params, ss), letters)
         if paint_set.needs_clip(params):
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
+        shift = (round(layer.offset_x * ss), round(layer.offset_y * ss))
+        if shift != (0, 0):
+            # After clipping, so the letter shapes move with the pattern.
+            moved = Image.new("RGBA", canvas, (0, 0, 0, 0))
+            moved.paste(painted, shift)
+            painted = moved
         image.alpha_composite(painted)
 
     if ss != 1:

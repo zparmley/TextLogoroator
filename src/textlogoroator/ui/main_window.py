@@ -17,6 +17,7 @@ from PySide6.QtGui import QBrush, QColor, QGuiApplication, QIcon, QKeySequence, 
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -123,13 +124,21 @@ class _LayerState:
     paint: str = DEFAULT_PAINT
     role: str | None = None
     visible: bool = True
+    offset_x: float = 0.0
+    offset_y: float = 0.0
     params_by_paint: dict[str, Any] = field(
         default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
     )
 
     @classmethod
     def from_paint_layer(cls, layer: PaintLayer, default_role: str) -> _LayerState:
-        state = cls(paint=layer.paint, role=layer.role or default_role, visible=layer.visible)
+        state = cls(
+            paint=layer.paint,
+            role=layer.role or default_role,
+            visible=layer.visible,
+            offset_x=layer.offset_x,
+            offset_y=layer.offset_y,
+        )
         if layer.params is not None:
             state.params_by_paint[layer.paint] = layer.params
         return state
@@ -140,6 +149,8 @@ class _LayerState:
             params=self.params_by_paint[self.paint],
             role=self.role,
             visible=self.visible,
+            offset_x=self.offset_x,
+            offset_y=self.offset_y,
         )
 
     def clone(self) -> _LayerState:
@@ -147,6 +158,8 @@ class _LayerState:
             paint=self.paint,
             role=self.role,
             visible=self.visible,
+            offset_x=self.offset_x,
+            offset_y=self.offset_y,
             params_by_paint=dict(self.params_by_paint),
         )
 
@@ -346,6 +359,24 @@ class MainWindow(QMainWindow):
         self.paint_role_combo = QComboBox()
         self.paint_role_combo.currentIndexChanged.connect(self._on_layer_role_changed)
         editor_form.addRow("Color", self.paint_role_combo)
+
+        offset_row = QHBoxLayout()
+        self.offset_spins: dict[str, QDoubleSpinBox] = {}
+        for name, prefix, tip in (
+            ("offset_x", "X ", "Move this layer right (negative: left)"),
+            ("offset_y", "Y ", "Move this layer down (negative: up)"),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setRange(-10_000, 10_000)
+            spin.setDecimals(1)
+            spin.setPrefix(prefix)
+            spin.setSuffix(" px")
+            spin.setToolTip(tip)
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(lambda value, name=name: self._on_layer_offset_changed(name, value))
+            self.offset_spins[name] = spin
+            offset_row.addWidget(spin, stretch=1)
+        editor_form.addRow("Offset", offset_row)
         layout.addLayout(editor_form)
 
         layout.addWidget(self.param_stack)
@@ -555,6 +586,9 @@ class MainWindow(QMainWindow):
             form.set_params(layer.params_by_paint[layer.paint])
             form.blockSignals(False)
 
+            for name, spin in self.offset_spins.items():
+                spin.setValue(getattr(layer, name))
+
             self.paint_role_combo.blockSignals(True)
             if layer.role is not None:
                 idx = self.paint_role_combo.findData(layer.role)
@@ -679,6 +713,12 @@ class MainWindow(QMainWindow):
             return
         self._current_layer().role = role
         self._update_layer_item(self._selected_layer)
+        self.schedule_render()
+
+    def _on_layer_offset_changed(self, name: str, value: float) -> None:
+        if self._syncing_layer_ui:
+            return
+        setattr(self._current_layer(), name, value)
         self.schedule_render()
 
     def _on_param_form_changed(self) -> None:

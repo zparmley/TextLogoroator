@@ -12,10 +12,11 @@ interpret this file.
 
 CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
 and multi-layer logos with the `dots`, `lines` and `lines-stretch` paint sets
-(lines take `overhang` and `cap`; `lines-stretch` takes `span`), using installed system fonts
+(lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
+offset for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are bundled. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Repo is green:
-`uv run pytest` passes (144 passed, 0 failed).
+`uv run pytest` passes (151 passed, 0 failed).
 
 ### Living Docs
 
@@ -36,7 +37,7 @@ restore a complete logo in the CLI and GUI. Repo is green:
 
 - Click through the GUI manually on macOS: font picker (type-to-search
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
-  toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
+  offset, toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
   **Open Recipe…**, **Save Recipe…**),
   clipboard, and resizing.
 - Try `lines-stretch`, `span`, `overhang` and `cap` in the GUI on real logos. Check
@@ -675,3 +676,42 @@ the plain check box. Hidden layers are dimmed and italic.
 - `src/textlogoroator/ui/__init__.py` — Eye indicator styles.
 - `src/textlogoroator/ui/main_window.py` — `_style_layer_item`.
 - `tests/test_ui.py` — Eye click test. `docs/design.md` — GUI and layout.
+
+## 2026-12-06.3 Layer offsets
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, cli, gui, recipes, docs
+
+### Summary
+
+Each layer has an x/y offset in output pixels. The user wants to duplicate a
+layer and offset the copy to make a drop shadow.
+
+### Outcomes
+
+- Offsets work in the GUI (**Offset** X and Y), in the CLI (`--offset-x`,
+  `--offset-y`, and `offset_x=`/`offset_y=` in `--layer`), and in recipes.
+- Offscreen GUI screenshot: a duplicated, offset layer shows as a drop shadow.
+- Verification: `uv run pytest` passes (151 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-045**: The offset moves the whole painted layer, after clipping — If only
+  the pattern origin moved, clipped paint would stay inside the original
+  letters and could not make a shadow.
+- **D-046**: The recipe schema version stays 1 — The offset keys are optional,
+  so older recipes still load.
+
+### Findings
+
+- The canvas does not grow for offsets. Paint that moves past the padding is
+  cut off.
+- The letter fill is below all layers, so a shadow layer draws on top of it.
+
+### Changelog
+
+- `src/textlogoroator/spec.py` — `PaintLayer.offset_x`, `offset_y`.
+- `src/textlogoroator/render.py`, `recipes.py`, `cli.py`,
+  `ui/main_window.py` — Offset support.
+- `tests/test_offset.py` — New. `tests/test_ui.py` — Drop shadow test.
+- `docs/design.md` — Offsets.

@@ -22,6 +22,9 @@ class PaintLayer:
     params: Any = None
     role: str | None = None
     visible: bool = True
+    # Moves the whole painted layer, in output pixels (positive: right, down).
+    offset_x: float = 0.0
+    offset_y: float = 0.0
 
 
 @dataclass(frozen=True)

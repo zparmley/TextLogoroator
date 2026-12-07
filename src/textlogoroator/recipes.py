@@ -130,6 +130,8 @@ def _layer_to_dict(layer: PaintLayer) -> dict[str, Any]:
     if layer.role is not None:
         data["role"] = layer.role
     data["visible"] = layer.visible
+    data["offset_x"] = layer.offset_x
+    data["offset_y"] = layer.offset_y
     data["params"] = {f.name: getattr(params, f.name) for f in param_fields(paint_set)}
     return data
 
@@ -231,6 +233,8 @@ def _layer_from_dict(raw: Any, label: str) -> PaintLayer:
         params=params,
         role=_get(data, "role", str, prefix=prefix),
         visible=_get(data, "visible", bool, True, prefix),
+        offset_x=_get(data, "offset_x", float, 0.0, prefix),
+        offset_y=_get(data, "offset_y", float, 0.0, prefix),
     )
 
 

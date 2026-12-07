@@ -23,6 +23,7 @@ from textlogoroator.spec import (
 from textlogoroator.themes import Palette, ThemeError, default_role_keys
 
 PROG = "textlogoroator"
+_OFFSETS = ("offset_x", "offset_y")  # PaintLayer fields
 
 
 def _param_dest(paint: str, field_name: str) -> str:
@@ -77,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument(
         "--paint", default=None, choices=list(PAINT_SETS), help=f"Paint set (default: {DEFAULT_PAINT})"
     )
+    render.add_argument("--offset-x", metavar="PX", type=float, help="Move the paint layer right (negative: left)")
+    render.add_argument("--offset-y", metavar="PX", type=float, help="Move the paint layer down (negative: up)")
     render.add_argument(
         "--layer",
         action="append",
@@ -116,6 +119,7 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     paint_set = get_paint_set(paint_name.strip())
     fields_by_name = {f.name: f for f in param_fields(paint_set)}
     role: str | None = None
+    offsets: dict[str, float] = {}
     overrides: dict[str, Any] = {}
     if sep and rest.strip():
         for item in rest.split(","):
@@ -131,6 +135,12 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                 if not val:
                     raise PaintError("Layer option 'role' must not be empty")
                 role = val
+                continue
+            if key in _OFFSETS:
+                try:
+                    offsets[key] = float(val)
+                except ValueError:
+                    raise PaintError(f"{key}: expected number, got {val!r}") from None
                 continue
             if key not in fields_by_name:
                 raise PaintError(f"Unknown option {raw_key.strip()!r} for paint set {paint_set.name!r}")
@@ -153,7 +163,7 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                 overrides[f.name] = val
     params = paint_set.Params(**overrides)
     validate_params(paint_set, params)
-    return PaintLayer(paint=paint_set.name, params=params, role=role)
+    return PaintLayer(paint=paint_set.name, params=params, role=role, **offsets)
 
 
 def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str | None = None) -> str:
@@ -163,6 +173,7 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
     parts: list[str] = []
     if layer.role is not None and layer.role != default_paint:
         parts.append(f"role={layer.role}")
+    parts += [f"{name}={_fmt(getattr(layer, name))}" for name in _OFFSETS if getattr(layer, name)]
     if layer.params is not None:
         for f in param_fields(paint_set):
             value = getattr(layer.params, f.name)
@@ -205,6 +216,9 @@ def render_argv(
             argv += ["--paint-role", layer.role]
         if layer.paint != DEFAULT_PAINT:
             argv += ["--paint", layer.paint]
+        for name in _OFFSETS:
+            if getattr(layer, name):
+                argv += [f"--{name.replace('_', '-')}", _fmt(getattr(layer, name))]
         paint_set = get_paint_set(layer.paint)
         if layer.params is not None:
             for f in param_fields(paint_set):
@@ -277,10 +291,13 @@ def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace)
         if args.theme_name != base.theme_name:
             changes["palette"] = None
 
-    paint_options = args.paint is not None or args.paint_role is not None or _has_any_paint_param(args)
+    offsets = {name: value for name in _OFFSETS if (value := getattr(args, name)) is not None}
+    paint_options = (
+        args.paint is not None or args.paint_role is not None or bool(offsets) or _has_any_paint_param(args)
+    )
     if args.layer:
         if paint_options:
-            parser.error("Cannot combine --layer with --paint, --paint-role, or per-paint options")
+            parser.error("Cannot combine --layer with --paint, --paint-role, --offset-x/-y, or per-paint options")
         changes["layers"] = tuple(parse_layer_spec(s) for s in args.layer)
     elif paint_options:
         if len(base.layers) > 1:
@@ -292,6 +309,7 @@ def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace)
                 paint=args.paint or layer.paint,
                 params=_paint_params(parser, args, layer),
                 role=args.paint_role if args.paint_role is not None else layer.role,
+                **offsets,
             ),
         )
     recipe = dataclasses.replace(base, **changes)
