@@ -49,7 +49,9 @@ app). Its colors are not used; the patterns fill everything that is not transpar
 `--size` is its height.
 
 To save an SVG instead, end the name in `.svg`. The letters become shapes, so the
-SVG looks right on computers that do not have the font.
+SVG looks right on computers that do not have the font. To fill or clip to an SVG
+shape in an SVG file, the shape must not contain text or images; convert text to
+outlines in your drawing app first.
 
 More examples. These use a shell variable for the theme, so they need a
 macOS or Linux shell:

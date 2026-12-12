@@ -73,7 +73,16 @@ different output for the same settings.
   `lines-stretch` with `span` `letter`. Pieces that touch, also at a corner or with
   anti-aliased edges, are one piece. Pieces are ordered left to right.
 - The drawn shape is cached while the file's time and size do not change.
+- resvg-py is called with 96 dpi. With its default of 0, a size in `mm`, `cm`, `in` or `pt`
+  (as Inkscape writes) is not valid.
 - SVG layers and groups are not used yet; the whole drawing is one shape.
+- For SVG output, `shapes.shape_outlines` reads the shape as filled paths with picosvg,
+  which turns strokes, `<use>`, clip paths and transforms into paths. Before that, rules
+  in a `<style>` with simple selectors (`.class`, `#id`, `tag`) are copied to each
+  element, and lengths with units (`6px`, `2in`) become numbers, because picosvg reads
+  neither. `Outlines.placement` maps the viewBox onto the drawn shape, as
+  `preserveAspectRatio` says. Files with `<text>` or `<image>`, or with other CSS, have
+  no outlines.
 
 ## SVG Output
 
@@ -90,9 +99,15 @@ different output for the same settings.
 - Each layer is one `<g>`. Clipping is a `<clipPath>` of the letters. A color fade is
   an SVG gradient with many stops, because SVG does not blend in OKLCH. An opacity
   fade is a `<mask>`.
-- **Not supported** (a `RenderError`): a color or opacity gradient with `span` `letter`; an
-  SVG shape when a layer is clipped or the shape has a base fill (no outlines are read
-  from the SVG yet).
+- An SVG shape's base fill and clip path are its outlines (`shapes.shape_outlines`), with
+  a `transform` that places them. Only these need the outlines: without a fill or a
+  clipped layer, a shape with `<text>` can still be saved as SVG.
+- A color or opacity fade with `span` `letter`: the layer's shapes are saved once in
+  `<defs>`, and a `<use>` for each letter draws them with that letter's gradients,
+  clipped to the part of the canvas that follows that letter
+  (`LetterField.regions`). The parts are boxes on the grid at which the PNG computes the
+  fade, and are shared by all layers. The PNG blends between letters over one grid step;
+  the SVG changes at the box edge.
 
 The SVG has the exact shapes. Pillow rounds shapes to whole supersampled pixels, so thin
 lines in a PNG are slightly thicker. Pillow also hints letters.
@@ -480,7 +495,7 @@ src/textlogoroator/
   cli.py             argparse subcommands
   spec.py            LogoSpec, PaintLayer
   render.py          render_logo, text mask, compositing
-  shapes.py          SVG shapes: shape_mask, pieces
+  shapes.py          SVG shapes: shape_mask, pieces, shape_outlines
   svg.py             render_svg
   outlines.py        letter outlines (fontTools)
   export.py          save_logo (PNG or SVG)
@@ -526,7 +541,9 @@ Run the tests with `uv run pytest`. Cover these areas:
   tolerance at anti-aliased edges). `lines-stretch`, `overhang` and `cap`
   paint outside the mask by design; they are tested on simple box masks for
   exact segment ends.
-- SVG: rendered with `resvg-py` (development only) and compared with the PNG.
+- SVG: rendered with `resvg-py` and compared with the PNG. Shape outlines are drawn on
+  top of the drawn shape and compared, also with `<style>` rules, units and each
+  `preserveAspectRatio`.
 - A CLI end-to-end test that writes a PNG to `tmp_path`.
 - The GUI: headless tests (`QT_QPA_PLATFORM=offscreen`, as in
   ImageThemeExtractor). The tests check that the controls build the expected

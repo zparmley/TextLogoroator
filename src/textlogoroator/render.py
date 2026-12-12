@@ -41,8 +41,8 @@ def _check_sizes(spec: LogoSpec, ss: int) -> None:
         raise RenderError(f"padding must be at least 0, got {spec.padding}")
 
 
-def _shape_mask(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int]]:
-    """The SVG shape centered on its canvas, like the text in ``text_mask``."""
+def shape_layout(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int], tuple[int, int]]:
+    """The SVG shape at ``ss`` x output size, its top left on the canvas, and the output size."""
     _check_sizes(spec, ss)
     assert spec.shape is not None
     try:
@@ -50,8 +50,14 @@ def _shape_mask(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int]]:
     except ShapeError as exc:
         raise RenderError(str(exc)) from exc
     out = (math.ceil(shape.width / ss) + 2 * spec.padding, spec.size + 2 * spec.padding)
+    return shape, ((out[0] * ss - shape.width) // 2, spec.padding * ss), out
+
+
+def _shape_mask(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int]]:
+    """The SVG shape centered on its canvas, like the text in ``text_mask``."""
+    shape, origin, out = shape_layout(spec, ss)
     mask = Image.new("L", (out[0] * ss, out[1] * ss), 0)
-    mask.paste(shape, ((mask.width - shape.width) // 2, spec.padding * ss))
+    mask.paste(shape, origin)
     return mask, out
 
 

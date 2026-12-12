@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import shlex
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageChops, ImageDraw
+import resvg_py
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from textlogoroator.cli import main, parse_layer_spec, render_argv
 from textlogoroator.gradient import Gradient
 from textlogoroator.recipes import Recipe, load_recipe, save_recipe
 from textlogoroator.render import RenderError, fade_box, letter_masks, render_logo, text_mask
-from textlogoroator.shapes import ShapeError, pieces, shape_mask
+from textlogoroator.shapes import ShapeError, pieces, shape_mask, shape_outlines
 from textlogoroator.spec import LogoSpec
 from textlogoroator.svg import render_svg
 
@@ -97,10 +99,70 @@ def test_file_changes_are_seen(palette, tmp_path):
 
 
 def test_svg_export(palette):
-    svg, _ = render_svg(_spec(palette, layers=(parse_layer_spec("dots"),)))  # no clip, no fill
-    assert "<circle" in svg
-    with pytest.raises(RenderError, match="SVG shape"):
-        render_svg(_spec(palette, layers=(parse_layer_spec("lines"),)))
+    svg, _ = render_svg(_spec(palette, layers=(parse_layer_spec("lines"),), base_role="text"))
+    assert '<clipPath id="letters">' in svg and "transform=\"matrix(" in svg
+
+
+def _outline_image(path: Path, height: int) -> tuple[Image.Image, Image.Image]:
+    """The shape drawn by resvg, and its outlines placed on it and drawn by resvg."""
+    mask = shape_mask(path, height)
+    outlines = shape_outlines(path)
+    sx, sy, tx, ty = outlines.placement(mask.size)
+    paths = "".join(f'<path d="{p.d}" fill-rule="{"evenodd" if p.evenodd else "nonzero"}"/>' for p in outlines.paths)
+    doc = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{mask.width}" height="{mask.height}">'
+        f'<g transform="matrix({sx} 0 0 {sy} {tx} {ty})">{paths}</g></svg>'
+    )
+    drawn = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=doc)))).getchannel("A")
+    return mask, drawn
+
+
+def _assert_outlines_match(path: Path) -> None:
+    for height in (60, 300):
+        mask, drawn = _outline_image(path, height)
+        difference = ImageChops.difference(mask, drawn)
+        assert sum(ImageStat.Stat(difference).sum) < 0.01 * sum(ImageStat.Stat(mask).sum)
+
+
+def test_outlines_match_mask():
+    _assert_outlines_match(ICON)
+
+
+@pytest.mark.parametrize("aspect", ["", "xMinYMin meet", "xMaxYMax slice", "none", "defer xMidYMax meet"])
+def test_outlines_follow_the_viewbox(tmp_path, aspect):
+    shape = tmp_path / "s.svg"
+    shape.write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="10 -10 200 140" '
+        f'preserveAspectRatio="{aspect}"><circle cx="50" cy="50" r="40"/><rect x="120" y="0" width="80" height="120"/></svg>'
+    )
+    _assert_outlines_match(shape)
+
+
+def test_outlines_with_style_sheet_and_units(tmp_path):
+    # As written by Illustrator: classes in a <style>, lengths with units.
+    shape = tmp_path / "s.svg"
+    shape.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="10cm" height="5cm">'
+        "<defs><style>/* drawn */ .cls-1{fill:none;stroke:#000;stroke-width:6px} .cls-2, rect{fill:#f00}"
+        " #b{fill:none}</style></defs>"
+        '<circle class="cls-1" cx="30" cy="30" r="20"/><rect class="cls-2" x="70" y="10" width="40" height="40"/>'
+        '<rect id="b" x="0" y="50" width="120" height="10"/></svg>'
+    )
+    _assert_outlines_match(shape)
+    mask, _ = _outline_image(shape, 60)
+    assert mask.getpixel((30, 30)) == 0  # the circle is a ring: .cls-1 has no fill
+
+
+@pytest.mark.parametrize(("content", "message"), [
+    ('<text x="5" y="5">Hi</text>', "<text> element; convert the text"),
+    ("<style>@import url(a.css);</style>", "@ rules"),
+    ("<style>g rect{fill:none}</style>", "selector that is not supported: g rect"),
+])
+def test_outline_errors(tmp_path, content, message):
+    shape = tmp_path / "s.svg"
+    shape.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/>{content}</svg>')
+    with pytest.raises(ShapeError, match=message):
+        shape_outlines(shape)
 
 
 def test_cli_recipe_round_trip(palette, theme_file, tmp_path):

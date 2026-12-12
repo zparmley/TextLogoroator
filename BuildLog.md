@@ -18,7 +18,7 @@ offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are in the package. An SVG file can replace the text (`--shape`). Logos are saved as PNG or SVG. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation, spacing and line width across the text. Repo is green:
-`uv run pytest` passes (501 passed, 0 failed). On macOS the GUI
+`uv run pytest` passes (540 passed, 0 failed). On macOS the GUI
 runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Living Docs
@@ -32,23 +32,18 @@ runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Active Open Questions
 
-- **Q-005**: Should **Copy CLI Command** also produce a PowerShell command for
-  Windows (as ImageThemeExtractor does), or is POSIX-shell only enough?
 - **Q-006**: A font file path that points to a collection (`.ttc`) always
   loads face 0. Do users need a way to pick another face from a file (for
   example, `path.ttc#3`, or a style combo for files in the GUI)?
 
 ### Next Steps
 
-- Read outlines from SVG shapes (for example with `picosvg`), so that an SVG export of an
-  SVG shape can clip patterns and fill the shape.
 - Decide whether SVG layers or groups should become separate shapes that each logo layer
   can choose (phase 2).
-- Try **SVG Shape…** in the GUI with real SVG files (Inkscape, Illustrator, Figma exports).
-- Add SVG output for color and opacity gradients with `span` `letter`.
-- Try exported SVG files in Illustrator, Figma and Inkscape, and the **Export…** dialog on
-  macOS (change the file type to SVG).
-- Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
+- Try **SVG Shape…** and SVG export with real SVG files (Inkscape, Illustrator, Figma),
+  also with fills and clipped layers.
+- Try exported SVG files in Illustrator, Figma and Inkscape (also per-letter fades), and
+  the **Export…** dialog on macOS (change the file type to SVG).
 - Try the GUI and the tests on Linux and Windows.
 - Try the gradient controls and preview handles by hand on macOS. The plan in
   [docs/plans/gradients.md](docs/plans/gradients.md) is done.
@@ -1462,3 +1457,69 @@ phase 1: the user chose an SVG instead of text, not next to it.
 - `src/textlogoroator/ui/main_window.py` — `set_shape`, **SVG Shape…**, **Use Text**.
 - `tests/test_shapes.py`, `tests/fixtures/shapes/icon.svg` — New.
 - `pyproject.toml` — `resvg-py` is a runtime dependency.
+
+## 2026-12-12.0 SVG output for shape outlines and per-letter fades
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, svg
+
+### Summary
+
+SVG output now supports the two cases that gave an error before: an SVG shape with a base
+fill or a clipped layer, and a color or opacity gradient with `span` `letter`. The human
+also resolved Q-005.
+
+### Outcomes
+
+- An SVG shape is saved with its outlines, read with picosvg. Fills and clip paths of a
+  shape work in SVG output.
+- Color and opacity fades with `span` `letter` work in SVG output, for text and shapes.
+- Shapes with sizes in `mm`, `cm`, `in` or `pt` can now be drawn (they failed before).
+- PNG output did not change (152 renders are byte-identical).
+- Verification: `uv run pytest` passes (540 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-089**: Read shape outlines with `picosvg`, a runtime dependency, imported only for
+  SVG output — It turns strokes, `<use>`, clip paths and transforms into filled paths.
+  (Rejected: tracing the drawn mask, which is approximate and makes large files; parsing
+  SVG ourselves)
+- **D-090**: Copy simple `<style>` rules to elements, and write lengths with units as
+  numbers, before picosvg reads the file — picosvg rejects both, and Illustrator writes
+  both. Other CSS, `<text>` and `<image>` give an error that says what to change.
+- **D-091**: A per-letter fade is one `<use>` of the layer's shapes for each letter, with
+  that letter's gradients, clipped to boxes on the grid at which the PNG computes the fade
+  — The shapes are saved once, and the parts match the PNG. (Rejected: exact
+  nearest-letter borders, which are curved and slow to find)
+- **D-092**: Resolves Q-005. **Copy CLI Command** gives a POSIX shell command only; no
+  PowerShell version (decision of the human).
+
+### Findings
+
+- resvg-py's default `dpi` of 0 makes any size in `mm`, `cm`, `in` or `pt` invalid
+  ("SVG has an invalid size"). Inkscape writes `mm`. Calling it with 96 dpi fixes this.
+- picosvg writes circles as curves that are close but not exact; the outlines differ
+  from the drawn shape by less than 1 % of the ink.
+- A first test of shape outlines did not fail with a 3 % scale error; a test of the
+  base fill alone does.
+- A per-letter fade on "Logo" at size 200 makes a 36 KiB SVG in 0.14 s.
+
+### Next Steps
+
+- Try **SVG Shape…** and SVG export with real SVG files (Inkscape, Illustrator, Figma),
+  also with fills and clipped layers.
+- Decide whether SVG layers or groups should become separate shapes that each logo layer
+  can choose (phase 2).
+- Try exported SVG files in Illustrator, Figma and Inkscape, also with per-letter fades
+  (`<use>` with clip paths).
+
+### Changelog
+
+- `src/textlogoroator/shapes.py` — `shape_outlines`, `Outlines.placement`, `<style>` and
+  unit handling; resvg-py is called with 96 dpi.
+- `src/textlogoroator/gradient.py` — `LetterField.letter_at`, `LetterField.regions`.
+- `src/textlogoroator/render.py` — `shape_layout`.
+- `src/textlogoroator/svg.py` — Shape outlines; per-letter fades; `aria-label` of a shape.
+- `tests/test_svg.py`, `tests/test_shapes.py` — Tests for the above.
+- `docs/design.md`, `README.md` — SVG output and shapes.
+- `pyproject.toml`, `uv.lock` — `picosvg`.

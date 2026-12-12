@@ -8,6 +8,7 @@ See ``docs/plans/gradients.md``.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -25,6 +26,11 @@ SHAPES = ("linear", "radial-out", "radial-in")
 SPANS = ("text", "letter")
 _SAMPLES = 60_000  # points at which a radial or per-letter fade is computed, before smoothing
 _LEVELS = 256  # marks are drawn in this many steps, so that stamps can be reused
+
+
+def _sample_step(size: tuple[int, int]) -> int:
+    """Pixels between the points at which a sampled fade is computed."""
+    return max(1, round(math.sqrt(size[0] * size[1] / _SAMPLES)))
 
 
 @dataclass(frozen=True)
@@ -182,7 +188,7 @@ class GradientField:
 
     def _sampled_alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
         # Computed at a lower resolution, then enlarged smoothly.
-        step = max(1, round(math.sqrt(size[0] * size[1] / _SAMPLES)))
+        step = _sample_step(size)
         w, h = math.ceil(size[0] / step), math.ceil(size[1] / step)
         small = Image.new("L", (w, h))
         small.putdata([
@@ -249,9 +255,41 @@ class LetterField(GradientField):
 
         return min(range(len(self.boxes)), key=distance)
 
-    def at(self, x: float, y: float) -> float:
+    def letter_at(self, x: float, y: float) -> int:
+        """Index of the letter whose fade a canvas point follows."""
         label = self._labels[int(x), int(y)] if 0 <= x < self.size[0] and 0 <= y < self.size[1] else 0
-        return self.fields[label - 1 if label else self._nearest(x, y)].at(x, y)
+        return label - 1 if label else self._nearest(x, y)
+
+    def at(self, x: float, y: float) -> float:
+        return self.fields[self.letter_at(x, y)].at(x, y)
+
+    def regions(self, size: tuple[int, int]) -> list[list[tuple[int, int, int, int]]]:
+        """For each letter, the boxes ``(left, top, right, bottom)`` of the canvas that follow its fade.
+
+        Found on the grid at which ``alpha`` computes the fade, so that they match a PNG.
+        """
+        step = _sample_step(size)
+        columns, rows = math.ceil(size[0] / step), math.ceil(size[1] / step)
+        found: list[list[tuple[int, int, int, int]]] = [[] for _ in self.fields]
+        growing: dict[tuple[int, int, int], int] = {}  # (first column, end column, letter) -> first row
+        for row in range(rows + 1):
+            runs = set()
+            if row < rows:
+                labels = [self.letter_at((c + 0.5) * step, (row + 0.5) * step) for c in range(columns)]
+                column = 0
+                for letter, group in itertools.groupby(labels):
+                    end = column + len(list(group))
+                    runs.add((column, end, letter))
+                    column = end
+            for run, top in list(growing.items()):
+                if run not in runs:  # rows of the same run become one box
+                    first, end, letter = run
+                    box = (first * step, top * step, min(end * step, size[0]), min(row * step, size[1]))
+                    found[letter].append(box)
+                    del growing[run]
+            for run in runs:
+                growing.setdefault(run, row)
+        return found
 
     def alpha(self, size: tuple[int, int], start: float, end: float) -> Image.Image:
         return self._progress_mask(size).point([round((start + (end - start) * i / 255) * 2.55) for i in range(256)])

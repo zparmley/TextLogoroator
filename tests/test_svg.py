@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 import resvg_py
@@ -19,6 +20,7 @@ from textlogoroator.spec import LogoSpec, PaintLayer
 from textlogoroator.svg import render_svg
 
 NS = "{http://www.w3.org/2000/svg}"
+ICON = Path(__file__).parent / "fixtures" / "shapes" / "icon.svg"
 
 
 def _spec(palette, *layers: str | PaintLayer, **kw) -> LogoSpec:
@@ -72,20 +74,65 @@ def test_fades_match_png(palette, change, place):
     _assert_matches_png(_spec(palette, layer))
 
 
-def test_per_letter_fades(palette):
+def test_per_letter_sizes(palette):
     sizes = dataclasses.replace(parse_layer_spec("dots"), gradient=Gradient(span="letter", to={"radius": 1.0}))
     _assert_matches_png(_spec(palette, sizes))
-    for change in ({"to_role": "text"}, {"to": {"opacity": 0.0}}):
-        layer = dataclasses.replace(sizes, gradient=Gradient(span="letter", **change))
-        with pytest.raises(RenderError, match="each letter"):
-            render_svg(_spec(palette, layer))
-        render_svg(_spec(palette, dataclasses.replace(layer, visible=False)))  # hidden layers do not matter
+
+
+@pytest.mark.parametrize("change", [
+    {"to_role": "text"}, {"to": {"opacity": 0.0}}, {"to_role": "text", "to": {"opacity": 20.0, "width": 2.0}},
+])
+@pytest.mark.parametrize("layer", ["lines:width=8", "lines:width=8,clip=true,offset_x=5", "dots:spacing=8"])
+@pytest.mark.parametrize("place", [{"angle": 90.0, "mid": 30.0}, {"shape": "radial-in", "center_x": 30.0}])
+def test_per_letter_fades_match_png(palette, change, layer, place):
+    faded = dataclasses.replace(parse_layer_spec(layer), gradient=Gradient(span="letter", **change, **place))
+    if "width" in faded.gradient.to and not layer.startswith("lines"):
+        faded = dataclasses.replace(faded, gradient=Gradient(span="letter", to_role="text"))
+    _assert_matches_png(_spec(palette, faded))
+
+
+def test_per_letter_structure(palette):
+    layer = dataclasses.replace(parse_layer_spec("dots"), gradient=Gradient(span="letter", to_role="text"))
+    svg, _ = render_svg(_spec(palette, layer, layer))
+    root = ET.fromstring(svg.encode())
+    # The shapes are saved once for each layer, and used once for each letter, each with its own fade.
+    assert len(root.findall(f"{NS}defs/{NS}g")) == 2
+    assert len(root.findall(f"{NS}defs/{NS}clipPath")) == 4  # the regions are shared by the layers
+    uses = root.findall(f"{NS}g/{NS}use")
+    assert len(uses) == 8 and len({u.get("fill") for u in uses}) == 8
+    assert {u.get("{http://www.w3.org/1999/xlink}href") for u in uses} == {"#shapes1", "#shapes2"}
+
+
+@pytest.mark.parametrize("layer", [
+    "lines:width=6", "dots:placement=clip", "lines-stretch:span=letter,clip=true",
+])
+@pytest.mark.parametrize("fill", [None, "text"])
+def test_shape_matches_png(palette, layer, fill):
+    spec = _spec(palette, layer, text="", shape=ICON, base_role=fill)
+    _assert_matches_png(spec)
+
+
+def test_shape_per_letter_fade_matches_png(palette):
+    layer = dataclasses.replace(parse_layer_spec("lines:width=8"), gradient=Gradient(span="letter", to_role="text"))
+    _assert_matches_png(_spec(palette, layer, text="", shape=ICON, base_role="text"))
+
+
+def test_shape_without_outlines(palette, tmp_path):
+    shape = tmp_path / "words.svg"
+    shape.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">'
+        '<rect width="40" height="40"/><text x="50" y="40" font-size="30">Hi</text></svg>'
+    )
+    render_svg(_spec(palette, "dots", text="", shape=shape))  # outlines are only needed to clip or fill
+    with pytest.raises(RenderError, match="convert the text to outlines.*Save a PNG"):
+        render_svg(_spec(palette, "lines", text="", shape=shape))
 
 
 def test_background_and_structure(palette):
     svg, (w, h) = render_svg(_spec(palette, "dots", "lines", text='<"A&\x07'))
     root = ET.fromstring(svg.encode())
     assert root.get("viewBox") == f"0 0 {w} {h}" and root.get("aria-label") == '<"A& '
+    assert ET.fromstring(render_svg(_spec(palette, "dots", text="", shape=ICON))[0]).get("aria-label") == "icon"
     assert [g.get("id") for g in root.findall(f"{NS}g")] == ["layer1", "layer2"]
     assert _image(svg).getpixel((0, 0)) == (*palette.get("background"), 255)
     svg, _ = render_svg(_spec(palette, "dots", transparent=True))
@@ -115,3 +162,12 @@ def test_cli_and_recipe(theme_file, tmp_path, palette):
     assert load_recipe(path).output == tmp_path / "r.svg"
     assert main(["render", "--recipe", str(path)]) == 0
     assert (tmp_path / "r.svg").read_text().startswith("<?xml")
+
+
+@pytest.mark.parametrize("supersample", [1, 3])
+def test_shape_outlines_in_place(palette, supersample):
+    hidden = dataclasses.replace(parse_layer_spec("dots"), visible=False)
+    spec = _spec(palette, hidden, text="", shape=ICON, base_role="text", transparent=True, supersample=supersample)
+    svg, _ = render_svg(spec)
+    png, drawn = render_logo(spec).getchannel("A"), _image(svg).getchannel("A")
+    assert _mean(ImageChops.difference(png, drawn)) < 0.02 * _mean(png)
