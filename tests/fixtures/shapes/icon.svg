@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+  <!-- A square, a ring and a stroked line, in three colors. -->
+  <rect x="10" y="10" width="80" height="80" fill="#c03"/>
+  <g transform="translate(150 50)">
+    <circle r="35" fill="none" stroke="#06c" stroke-width="14"/>
+  </g>
+  <path d="M100 95 L195 95" stroke="#333" stroke-width="6"/>
+</svg>

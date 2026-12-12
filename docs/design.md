@@ -7,7 +7,7 @@ This document describes the current version. The reasons for decisions are in
 
 TextLogoroator renders a text string in a chosen font, then paints over the
 letter shapes with a *paint set* (for example, a dot grid or line hatching),
-using colors from an ImageThemeExtractor theme. The result is saved as a PNG.
+using colors from an ImageThemeExtractor theme. The result is saved as a PNG or SVG.
 
 The same rendering core serves two front ends:
 
@@ -61,6 +61,41 @@ padding, palette, role mapping, single-layer paint fields or an ordered
 `layers: tuple[PaintLayer, ...]`, supersample, and transparency. The CLI and
 the GUI both build a `LogoSpec` and call `render_logo`, so they cannot produce
 different output for the same settings.
+
+## SVG Shapes
+
+`LogoSpec.shape` names an SVG file that is drawn instead of the text (`shapes.py`).
+
+- resvg (`resvg-py`) draws the SVG flat, `size` × `supersample` pixels high. Only the
+  alpha is used: the SVG's colors do not matter, and transparent parts are not shape.
+  The canvas is the shape plus `padding`, as for text.
+- Each separate piece of the drawing is a "letter" (`shapes.pieces`), for gradients and
+  `lines-stretch` with `span` `letter`. Pieces that touch, also at a corner or with
+  anti-aliased edges, are one piece. Pieces are ordered left to right.
+- The drawn shape is cached while the file's time and size do not change.
+- SVG layers and groups are not used yet; the whole drawing is one shape.
+
+## SVG Output
+
+`export.save_logo` writes an SVG if the file name ends in `.svg`, else a PNG.
+`svg.render_svg` builds the SVG:
+
+- Each paint set has `shapes()`, which gives its pattern as circles and polygons
+  (`paints/_shapes.py`). `dots` and lines also draw their PNG from `shapes()`. The marks
+  share the shape of one mark (`mark()`); `glyphs` uses font outlines.
+- Shapes are calculated on the PNG's supersampled canvas and mask, so that the pattern
+  is in the same place. Coordinates are in output pixels in the file.
+- `outlines.py` reads letter outlines with fontTools. Pillow gives the position of each
+  character (`render.letter_positions`). The SVG does not need the font.
+- Each layer is one `<g>`. Clipping is a `<clipPath>` of the letters. A color fade is
+  an SVG gradient with many stops, because SVG does not blend in OKLCH. An opacity
+  fade is a `<mask>`.
+- **Not supported** (a `RenderError`): a color or opacity gradient with `span` `letter`; an
+  SVG shape when a layer is clipped or the shape has a base fill (no outlines are read
+  from the SVG yet).
+
+The SVG has the exact shapes. Pillow rounds shapes to whole supersampled pixels, so thin
+lines in a PNG are slightly thicker. Pillow also hints letters.
 
 ## Themes (ImageThemeExtractor JSON)
 
@@ -189,6 +224,7 @@ metadata with the logo's font.
 | `angle` | 45° | Line angle, counter-clockwise (0° = horizontal) |
 | `overhang` | 0 px | Moves each line end along the line. Positive extends past the letter edge; negative stops short of it. A segment shorter than twice a negative overhang is not drawn. |
 | `cap` | `butt` | Line ends: `butt` (flat at the end), `square` (flat, extended by half the width), `round`, `pointed` (a 90° point, half the width long) |
+| `clip` | `false` | Cut lines at the letter edges. `lines` with `overhang` 0 and `cap` `butt` are always cut. |
 
 With `overhang` 0 and `cap` `butt`, the renderer clips full-canvas stripes to
 the letter shapes, so the line ends follow the letter edges. With any other
@@ -199,7 +235,8 @@ then capped.
 **`lines-stretch`**: Parallel stripes, each drawn as one segment from the
 first letter it touches to the last, across the gaps between letters and
 through counters (the hole in an "O"). Stripes that touch no letter are not
-drawn. It is never clipped. It has the same params as `lines`, and:
+drawn. It is clipped only if `clip` is on, and then looks like `lines` unless
+`overhang` is negative. It has the same params as `lines`, and:
 
 | Param | Default | Meaning |
 |---|---|---|
@@ -293,9 +330,11 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
 }
 ```
 
+- **Shape**: `"shape": "icon.svg"` draws that SVG instead of `text`. If the file cannot
+  be used, the GUI shows the text and a warning; the CLI stops with an error.
 - **Required**: `kind`, `schema_version`, `text`, and `theme.path` or
   `theme.colors`. Other keys have the CLI defaults.
-- **Paths** (`theme.path`, `font_file`, `output`) are saved relative to the
+- **Paths** (`theme.path`, `font_file`, `shape`, `output`) are saved relative to the
   recipe's folder, with `..` if needed. On Windows, a path on another drive is
   absolute. They resolve against the recipe's folder, not the current folder.
   `~` is expanded.
@@ -310,13 +349,14 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
 - **Layers** are in bottom-to-top order and include hidden layers. A `glyphs`
   font file is saved as the param `font_file`, with a relative path.
 - **Validation**: Unknown top-level keys are ignored. Unknown paint params,
-  wrong types, newer schema versions and an `output` that is not `.png` are
-  errors. The CLI replaces an existing PNG at `output` without asking. Saving over the recipe's own theme file is refused.
+  wrong types, newer schema versions and an `output` that is not `.png` or `.svg` are
+  errors. The CLI replaces an existing file at `output` without asking. Saving over the recipe's own theme file is refused.
 
 ## CLI
 
 ```
 textlogoroator render TEXT --theme FILE -o OUT.png [options]
+textlogoroator render --shape FILE.svg --theme FILE -o OUT.png [options]
 textlogoroator render --recipe FILE [options]
 textlogoroator gui [--theme FILE] [--recipe FILE]
 textlogoroator fonts [FILTER] [--families] [--paths]   # list system fonts
@@ -353,7 +393,7 @@ textlogoroator paints       # list paint sets and their params
   composited bottom to top. Cannot be combined with `--paint`, `--paint-role`,
   or `--<paint>-*`.
 - `--supersample N`: Default: `4`.
-- `-o/--output PATH`: The output PNG file. The folder must exist. Required
+- `-o/--output PATH`: The output file: an SVG if it ends in `.svg`, else a PNG. The folder must exist. Required
   unless the recipe has an `output`.
 - `--recipe FILE`: Replay a [recipe](#recipes). `TEXT`, `--theme` and `-o` are
   then optional, and every option that is passed overrides the recipe:
@@ -410,16 +450,16 @@ logo and version.
   message in the preview, and export is disabled until the error is fixed.
 - **Rendering**: Each control change restarts a 150 ms single-shot `QTimer`.
   The preview renders at `supersample=2` on the GUI thread.
-- **Export PNG…** renders at `supersample` 4, or that of the opened recipe, and saves the PNG.
-  The default name is the slugified text.
+- **Export…** renders at `supersample` 4, or that of the opened recipe, and saves a PNG or
+  SVG. The default name is the slugified text, with the type of the last export.
 - **Copy CLI Command** copies a POSIX-shell `textlogoroator render` command
   built by `cli.render_argv`. The command omits default values. The command
   writes to the last export path, or to `<slug>.png`. The CLI command makes
-  the same PNG as **Export PNG…** (tested).
+  the same file as **Export…** (tested).
 - **Open Recipe…** (Ctrl/Cmd+O) and **Save Recipe…** (Ctrl/Cmd+S):
   - Saving stores the last export path, or `<slug>.png` beside the recipe if
     nothing was exported.
-  - Opening restores every control. **Export PNG…** then suggests the recipe's
+  - Opening restores every control. **Export…** then suggests the recipe's
     `output`.
   - A recipe that cannot be loaded changes nothing. Missing fonts, theme files
     or theme colors are replaced, and one warning lists them.
@@ -430,7 +470,7 @@ logo and version.
   `$XDG_DATA_HOME/textlogoroator/settings.json`
   (`~/.local/share/textlogoroator/settings.json` by default).
 - The GUI does not contain rendering logic. The GUI only builds a `LogoSpec`
-  and calls `render_logo`.
+  and calls `render_logo` or `save_logo`.
 
 ## Package Layout
 
@@ -440,6 +480,10 @@ src/textlogoroator/
   cli.py             argparse subcommands
   spec.py            LogoSpec, PaintLayer
   render.py          render_logo, text mask, compositing
+  shapes.py          SVG shapes: shape_mask, pieces
+  svg.py             render_svg
+  outlines.py        letter outlines (fontTools)
+  export.py          save_logo (PNG or SVG)
   fonts.py           system font index, Family:Style resolution, default font
   recipes.py         Recipe, load_recipe, save_recipe
   blend.py           vivid color blending (OKLCH)
@@ -447,6 +491,7 @@ src/textlogoroator/
   themes.py          Palette, PaintColors, load_theme, role resolution
   paints/__init__.py PaintSet protocol and registry
   paints/_grid.py    grid and rotation helpers
+  paints/_shapes.py  circles, polygons and other shapes of a pattern
   paints/dots.py
   paints/marks.py    crosses, hashes, stars, glyphs
   paints/lines.py    lines, lines-stretch (segments, overhang, caps)
@@ -481,9 +526,10 @@ Run the tests with `uv run pytest`. Cover these areas:
   tolerance at anti-aliased edges). `lines-stretch`, `overhang` and `cap`
   paint outside the mask by design; they are tested on simple box masks for
   exact segment ends.
+- SVG: rendered with `resvg-py` (development only) and compared with the PNG.
 - A CLI end-to-end test that writes a PNG to `tmp_path`.
 - The GUI: headless tests (`QT_QPA_PLATFORM=offscreen`, as in
   ImageThemeExtractor). The tests check that the controls build the expected
   `LogoSpec`, the debounce, error display, export, theme switching, and that
-  **Copy CLI Command** reproduces **Export PNG…** byte for byte. An autouse
+  **Copy CLI Command** reproduces **Export…** byte for byte. An autouse
   fixture points `HOME` and `XDG_DATA_HOME` at a temporary folder.

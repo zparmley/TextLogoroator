@@ -75,7 +75,7 @@ def test_overhang_and_caps_geometry():
     poly, _ = segment_polygons(seg, _horizontal(cap="pointed"), SIZE)
     assert len(poly) == 6 and (112.0, 50.0) in poly and (88.0, 50.0) in poly
     _, circles = segment_polygons(seg, _horizontal(cap="round"), SIZE)
-    assert circles == [(88.0, 48.0, 92.0, 52.0), (108.0, 48.0, 112.0, 52.0)]
+    assert circles == [(90.0, 50.0, 2.0), (110.0, 50.0, 2.0)]
     assert segment_polygons(seg, _horizontal(overhang=-10.0), SIZE) == ([], [])
 
 
@@ -189,3 +189,35 @@ def test_span_letter_render_and_layer_spec(palette):
     per_letter = render_logo(spec)
     whole = render_logo(LogoSpec(palette=palette, text="HH", size=80, layers=(parse_layer_spec("lines-stretch:angle=0"),)))
     assert per_letter.size == whole.size and per_letter.tobytes() != whole.tobytes()
+
+
+def _outside(palette, layer: str) -> int:
+    """Painted pixels outside the letters."""
+    spec = LogoSpec(palette=palette, text="OA", size=100, supersample=2, transparent=True, layers=(parse_layer_spec(layer),))
+    mask = text_mask(spec)[0].resize(render_logo(spec).size, Image.Resampling.BOX).filter(ImageFilter.MaxFilter(5))
+    return ImageChops.subtract(render_logo(spec).getchannel("A"), mask).point(lambda v: 255 if v > 32 else 0).histogram()[255]
+
+
+@pytest.mark.parametrize("layer", [
+    "lines:overhang=10", "lines:cap=round,width=6", "lines:overhang=10,width=2..8",
+    "lines-stretch:angle=0", "lines-stretch:span=letter,angle=0", "lines-stretch:overhang=10,cap=round,spacing=8..16",
+])
+def test_clip_keeps_lines_inside_the_letters(palette, layer):
+    assert _outside(palette, layer) > 0
+    assert _outside(palette, layer + ",clip=true") == 0
+
+
+def test_clip_keeps_negative_overhang(palette):
+    def ink(layer):
+        spec = LogoSpec(palette=palette, text="OA", size=100, transparent=True, layers=(parse_layer_spec(layer),))
+        return sum(i * n for i, n in enumerate(render_logo(spec).getchannel("A").histogram()))
+
+    for paint in ("lines", "lines-stretch"):
+        assert ink(f"{paint}:angle=0,overhang=-8,clip=true") < 0.9 * ink(f"{paint}:angle=0,clip=true")
+
+
+def test_clip_option_and_layer_round_trip(palette):
+    for paint in ("lines", "lines-stretch"):
+        layer = parse_layer_spec(f"{paint}:clip=true,cap=round")
+        argv = render_argv(LogoSpec(text="Hi", palette=palette, layers=(layer,)), "t.json", "o.png")
+        assert f"--{paint}-clip" in argv

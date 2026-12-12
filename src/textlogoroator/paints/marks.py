@@ -8,6 +8,7 @@ pastes the stamp at every grid point.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -17,6 +18,7 @@ from PIL import Image, ImageDraw
 from textlogoroator.fonts import load_font
 from textlogoroator.paints import Letters, PaintError, register
 from textlogoroator.paints._grid import mark_points
+from textlogoroator.paints._shapes import Circle, Glyph, Polygon, Shape, draw_shapes, moved
 from textlogoroator.paints.lines import CAPS, LinesParams, segment_polygons
 from textlogoroator.themes import PaintColors
 
@@ -62,7 +64,7 @@ class MarkParams:
 
 
 class _Marks:
-    """Base class: subclasses draw one mark in ``stamp``."""
+    """Base class: subclasses give the shapes of one mark in ``mark``, and its size in ``reach``."""
 
     Params: type = MarkParams
 
@@ -71,7 +73,23 @@ class _Marks:
 
     def stamp(self, params: Any) -> Image.Image:
         """One ``"L"`` mark, with its center at the center of the image."""
+        c = math.ceil(self.reach(params)) + 1
+        stamp = Image.new("L", (2 * c + 1, 2 * c + 1), 0)
+        draw_shapes(ImageDraw.Draw(stamp), self.mark(params, c), 255)
+        return stamp
+
+    def reach(self, params: Any) -> float:
+        """The farthest that a mark goes from its center."""
         raise NotImplementedError
+
+    def mark(self, params: Any, c: int) -> Iterator[Circle | Polygon]:
+        """The shapes of one mark, centered on ``(c, c)``."""
+        raise NotImplementedError
+
+    def shape_at(self, params: Any, x: float, y: float) -> Iterator[Shape]:
+        """The shapes of one mark, centered on a canvas point."""
+        for shape in self.mark(params, 0):
+            yield moved(shape, x, y)
 
     def paint(
         self,
@@ -84,16 +102,8 @@ class _Marks:
     ) -> Image.Image:
         w, h = size
         stamp_for = cache(self.stamp)
-        check_center = params.placement == "center"
-        px = mask.load()
         alpha = Image.new("L", size, 0)
-
-        def wanted(x: float, y: float) -> bool:
-            return not check_center or (0 <= x < w and 0 <= y < h and px[int(x), int(y)] >= 128)
-
-        for x, y, at in mark_points(size, params, vary, wanted):
-            if at.size < 0.5:
-                continue
+        for x, y, at in self._places(size, mask, params, vary):
             try:
                 stamp = stamp_for(at)
             except PaintError:
@@ -108,21 +118,46 @@ class _Marks:
         layer.putalpha(alpha)
         return layer
 
+    def shapes(
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        params: MarkParams,
+        letters: Letters | None = None,
+        vary: Vary | None = None,
+    ) -> Iterator[Shape]:
+        w, h = size
+        for x, y, at in self._places(size, mask, params, vary):
+            # The canvas grid reaches far past its corners.
+            reach = self.reach(at)
+            if -reach < x < w + reach and -reach < y < h + reach:
+                yield from self.shape_at(at, x, y)
 
-def _blank(radius: float) -> tuple[Image.Image, ImageDraw.ImageDraw, int]:
-    """A square stamp that holds ``radius``, its drawing context, and its center pixel."""
-    center = math.ceil(radius) + 1
-    stamp = Image.new("L", (2 * center + 1, 2 * center + 1), 0)
-    return stamp, ImageDraw.Draw(stamp), center
+    @staticmethod
+    def _places(
+        size: tuple[int, int], mask: Image.Image, params: MarkParams, vary: Vary | None
+    ) -> Iterator[tuple[float, float, Any]]:
+        """``(x, y, params there)`` of each mark."""
+        w, h = size
+        check_center = params.placement == "center"
+        px = mask.load()
+
+        def wanted(x: float, y: float) -> bool:
+            return not check_center or (0 <= x < w and 0 <= y < h and px[int(x), int(y)] >= 128)
+
+        for x, y, at in mark_points(size, params, vary, wanted):
+            if at.size >= 0.5:
+                yield x, y, at
 
 
-def _stroke(draw: ImageDraw.ImageDraw, center: int, t: float, length: float, angle: float, width: float, cap: str) -> None:
+def _stroke(
+    center: int, t: float, length: float, angle: float, width: float, cap: str
+) -> Iterator[Circle | Polygon]:
     """A line of ``length``, moved sideways from the center by ``t``."""
     line = LinesParams(width=width, angle=angle, cap=cap)
     polygon, circles = segment_polygons((t, -length / 2, length / 2), line, (2 * center, 2 * center))
-    draw.polygon(polygon, fill=255)
-    for box in circles:
-        draw.ellipse(box, fill=255)
+    yield Polygon(polygon)
+    yield from circles
 
 
 @dataclass(frozen=True)
@@ -139,13 +174,14 @@ class Crosses(_Marks):
     name = "crosses"
     Params = CrossesParams
 
-    def stamp(self, params: CrossesParams) -> Image.Image:
-        stamp, draw, c = _blank(params.size / 2 + params.width)
+    def reach(self, params: CrossesParams) -> float:
+        return params.size / 2 + params.width
+
+    def mark(self, params: CrossesParams, c: int) -> Iterator[Circle | Polygon]:
         # One leg is vertical, except that two legs make an x rather than a +.
         first = params.rotation + (45.0 if params.legs == 2 else 90.0)
         for i in range(params.legs):
-            _stroke(draw, c, 0.0, params.size, first + i * 180.0 / params.legs, params.width, params.cap)
-        return stamp
+            yield from _stroke(c, 0.0, params.size, first + i * 180.0 / params.legs, params.width, params.cap)
 
 
 @dataclass(frozen=True)
@@ -162,12 +198,13 @@ class Hashes(_Marks):
     name = "hashes"
     Params = HashesParams
 
-    def stamp(self, params: HashesParams) -> Image.Image:
-        stamp, draw, c = _blank(math.hypot(params.size / 2 + params.width, params.gap / 2 + params.width))
+    def reach(self, params: HashesParams) -> float:
+        return math.hypot(params.size / 2 + params.width, params.gap / 2 + params.width)
+
+    def mark(self, params: HashesParams, c: int) -> Iterator[Circle | Polygon]:
         for angle in (params.rotation, params.rotation + 90.0 - params.slant):
             for t in (-params.gap / 2, params.gap / 2):
-                _stroke(draw, c, t, params.size, angle, params.width, params.cap)
-        return stamp
+                yield from _stroke(c, t, params.size, angle, params.width, params.cap)
 
 
 @dataclass(frozen=True)
@@ -189,16 +226,17 @@ class Stars(_Marks):
     name = "stars"
     Params = StarsParams
 
-    def stamp(self, params: StarsParams) -> Image.Image:
+    def reach(self, params: StarsParams) -> float:
+        return params.size / 2
+
+    def mark(self, params: StarsParams, c: int) -> Iterator[Circle | Polygon]:
         outer = params.size / 2
-        stamp, draw, c = _blank(outer)
         polygon = []
         for i in range(2 * params.points):
             r = outer * params.inner / 100 if i % 2 else outer
             a = math.radians(90.0 + params.rotation + i * 180.0 / params.points)
             polygon.append((c + r * math.cos(a), c - r * math.sin(a)))
-        draw.polygon(polygon, fill=255)
-        return stamp
+        yield Polygon(polygon)
 
 
 @dataclass(frozen=True)
@@ -216,7 +254,7 @@ class Glyphs(_Marks):
     Params = GlyphsParams
 
     def stamp(self, params: GlyphsParams) -> Image.Image:
-        font = load_font(params.font or None, max(1, round(params.size)))
+        font = load_font(params.font or None, self._font_size(params))
         char = params.char.strip()
         left, top, right, bottom = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), char, font=font)
         stamp = Image.new("L", (math.ceil(right - left) + 4, math.ceil(bottom - top) + 4), 0)
@@ -228,6 +266,17 @@ class Glyphs(_Marks):
         if params.rotation % 360:
             stamp = stamp.rotate(params.rotation, Image.Resampling.BICUBIC, expand=True)
         return stamp
+
+    @staticmethod
+    def _font_size(params: GlyphsParams) -> int:
+        return max(1, round(params.size))
+
+    def reach(self, params: GlyphsParams) -> float:
+        # Generous: the text can have several wide characters.
+        return params.size * (len(params.char.strip()) + 1)
+
+    def shape_at(self, params: GlyphsParams, x: float, y: float) -> Iterator[Shape]:
+        yield Glyph(params.char.strip(), params.font or None, self._font_size(params), x, y, params.rotation)
 
 
 for _paint_set in (Crosses(), Hashes(), Stars(), Glyphs()):

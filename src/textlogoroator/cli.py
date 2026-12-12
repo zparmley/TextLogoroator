@@ -9,11 +9,12 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from textlogoroator.export import save_logo
 from textlogoroator.fonts import FontError, default_font, font_families, system_font_dirs, system_fonts
 from textlogoroator.gradient import CHOICES, SETTINGS, Gradient, gradient_limits, validate_gradient
 from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
 from textlogoroator.recipes import Recipe, RecipeError, load_recipe, save_recipe
-from textlogoroator.render import RenderError, render_logo
+from textlogoroator.render import RenderError
 from textlogoroator.spec import (
     DEFAULT_PADDING,
     DEFAULT_PAINT,
@@ -61,10 +62,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=PROG, description="Generate stylized text logos.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    render = sub.add_parser("render", help="Render a logo to a PNG file")
+    render = sub.add_parser("render", help="Render a logo to a PNG or SVG file")
     render.add_argument("text", nargs="?", help="Logo text (use a literal newline for several lines)")
-    render.add_argument("-o", "--output", type=Path, help="Output PNG path (required unless the recipe has one)")
+    render.add_argument("-o", "--output", type=Path, help="Output path: .svg saves an SVG, anything else a PNG (required unless the recipe has one)")
     render.add_argument("--theme", type=Path, help="ImageThemeExtractor JSON theme file (required without --recipe)")
+    render.add_argument(
+        "--shape", metavar="FILE.svg", type=Path, help="Draw this SVG instead of text; --size is then its height"
+    )
     render.add_argument("--recipe", type=Path, help="Recipe file to replay; any other option overrides its value")
     render.add_argument("--save-recipe", metavar="FILE", type=Path, help="Also save these settings as a recipe file")
     render.add_argument("--theme-name", help="Theme to use when the file has several themes")
@@ -315,8 +319,11 @@ def render_argv(
 
     if spec.supersample != DEFAULT_SUPERSAMPLE:
         argv += ["--supersample", str(spec.supersample)]
-    # "--" keeps text that starts with "-" from being read as an option.
-    argv += ["--", spec.text] if spec.text.startswith("-") else [spec.text]
+    if spec.shape is not None:
+        argv += ["--shape", str(spec.shape)]
+    else:
+        # "--" keeps text that starts with "-" from being read as an option.
+        argv += ["--", spec.text] if spec.text.startswith("-") else [spec.text]
     return argv
 
 
@@ -366,10 +373,13 @@ def _gradient_from_args(args: argparse.Namespace, layer: PaintLayer) -> Gradient
 def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Recipe:
     """Apply the options that were passed on top of ``--recipe``, or on top of the defaults."""
     if args.recipe is None:
-        missing = [n for n, v in (("text", args.text), ("--theme", args.theme), ("-o/--output", args.output)) if v is None]
+        if args.text is not None and args.shape is not None:
+            parser.error("give text or --shape, not both")
+        text = args.text if args.shape is None else ""
+        missing = [n for n, v in (("text or --shape", text), ("--theme", args.theme), ("-o/--output", args.output)) if v is None]
         if missing:
             parser.error(f"the following arguments are required: {', '.join(missing)} (or --recipe)")
-        base = Recipe(text=args.text)
+        base = Recipe(text=text, shape=args.shape)
     else:
         base = load_recipe(args.recipe)
 
@@ -378,6 +388,12 @@ def _recipe_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace)
         for name in ("text", "font", "size", "padding", "background_role", "base_role", "transparent", "supersample", "output")
         if (value := getattr(args, name)) is not None
     }
+    if args.shape is not None:
+        if args.text is not None:
+            parser.error("give text or --shape, not both")
+        changes["shape"] = args.shape
+    elif args.text is not None:
+        changes["shape"] = None  # text replaces the recipe's shape
     if args.theme is not None:  # another file: the recipe's theme name and saved colors do not apply
         changes.update(theme_path=args.theme, theme_name=args.theme_name, palette=None)
     elif args.theme_name is not None:
@@ -424,9 +440,8 @@ def _cmd_render(parser: argparse.ArgumentParser, args: argparse.Namespace) -> in
     if recipe.uses_saved_colors() and recipe.theme_path is not None:
         print(f"{PROG}: theme file {recipe.theme_path} not found; using the colors saved in the recipe", file=sys.stderr)
     spec = recipe.to_spec()
-    image = render_logo(spec)
-    image.save(output, format="PNG")
-    print(f"Wrote {output} ({image.width}x{image.height})")
+    width, height = save_logo(spec, output)
+    print(f"Wrote {output} ({width}x{height})")
     if args.save_recipe is not None:
         print(f"Wrote {save_recipe(Recipe.from_spec(spec, recipe.theme_path, output), args.save_recipe)}")
     return 0

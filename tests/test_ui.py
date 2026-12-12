@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from textlogoroator.themes import bundled_sample_theme
 from textlogoroator.ui.main_window import MainWindow, slugify
@@ -97,14 +97,49 @@ def test_render_error_shows_message(window):
     assert window.refresh_preview() and window.export_button.isEnabled()
 
 
-def test_export_png(window, tmp_path):
+def test_export_logo(window, tmp_path):
     window.text_edit.setPlainText("Hi")
     window.base_combo.setCurrentIndex(window.base_combo.findData("surface"))
-    out = window.export_png(tmp_path / "logo")  # suffix added
+    out = window.export_logo(tmp_path / "logo")  # suffix added
     assert out == tmp_path / "logo.png"
     with Image.open(out) as image:
         assert image.getpixel((0, 0)) == BG
     assert window.recent_dirs.get("export_dir") == tmp_path
+
+
+def test_export_svg(window, tmp_path, monkeypatch, no_modal_dialogs):
+    out = window.export_logo(tmp_path / "logo.svg")
+    assert out.read_text().startswith("<?xml")
+    assert window.default_export_name().endswith(".svg")
+    assert str(out) in window.cli_command()
+
+    from textlogoroator.render import RenderError
+
+    def fail(*args):
+        raise RenderError("cannot")
+
+    monkeypatch.setattr("textlogoroator.ui.main_window.save_logo", fail)
+    assert window.export_logo(tmp_path / "b.svg") is None
+    assert no_modal_dialogs == ["Export Failed: cannot"]
+
+
+def test_export_dialog_file_type(window, tmp_path, monkeypatch):
+    png, svg = "PNG Images (*.png)", "SVG Images (*.svg)"
+
+    def export(name, chosen_filter):
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / name), chosen_filter))
+        out = window.export_logo()
+        return out and out.name
+
+    assert export("a.png", png) == "a.png"
+    assert export("a.png", svg) == "a.svg"  # changed the filter; the dialog kept the name
+    assert export("b", svg) == "b.svg"
+    window._last_export = None
+    assert export("c.svg", png) == "c.svg"  # typed the suffix
+    assert export("d", png) == "d.png"
+    # A name that the dialog did not ask about is not replaced without asking.
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.No)
+    assert export("d", png) is None
 
 
 def test_multi_theme_file_and_role_carry_over(window, tmp_path):
@@ -131,7 +166,7 @@ def test_cli_command_reproduces_gui_render(window, tmp_path):
     assert window.font_picker.set_font("Orbitron:Black")
     window.paint_set_combo.setCurrentText("lines")
     window.current_param_form().editors["spacing"].setValue(7.5)
-    gui_out = window.export_png(tmp_path / "gui.png")
+    gui_out = window.export_logo(tmp_path / "gui.png")
 
     argv = shlex.split(window.cli_command())
     assert argv[:2] == ["textlogoroator", "render"]
@@ -244,7 +279,7 @@ def test_layer_visibility_and_multi_layer_cli_round_trip(window, tmp_path):
     window.text_edit.setPlainText("Hi")
     window.add_layer()  # lines on top of dots
     window.current_param_form().editors["angle"].setValue(-30.0)
-    gui_out = window.export_png(tmp_path / "gui_multi.png")
+    gui_out = window.export_logo(tmp_path / "gui_multi.png")
 
     cmd = window.cli_command()
     assert cmd is not None and "--layer" in cmd
@@ -277,7 +312,7 @@ def test_recipe_round_trip_and_cli_match(window, qapp, tmp_path, no_modal_dialog
     window.current_param_form().editors["span"].setCurrentText("letter")
     window.add_layer("lines", "background")
     window._layers[0].visible = False
-    out = window.export_png(tmp_path / "gui.png")
+    out = window.export_logo(tmp_path / "gui.png")
     recipe = window.save_recipe(tmp_path / "r.recipe.json")
     with Image.open(out) as image:
         expected = image.tobytes()
@@ -744,3 +779,29 @@ def test_about_window(window):
     assert dialog.isVisible() and not dialog.logo.pixmap().isNull()
     assert "Version 0" in dialog.version.text()
     dialog.close()
+
+
+def test_svg_shape(window, tmp_path, monkeypatch, no_modal_dialogs):
+    from .test_shapes import ICON
+
+    assert window.set_shape(ICON)
+    assert window.text_edit.isHidden() and not window.use_text_button.isHidden()
+    assert window.current_spec().shape == ICON and window.refresh_preview()
+    assert window.default_export_name() == "icon.png"
+    assert window.cli_command().endswith(f"--shape {ICON}")
+    recipe = window.save_recipe(tmp_path / "r.recipe.json")
+
+    bad = tmp_path / "bad.svg"
+    bad.write_text("<svg")
+    assert not window.set_shape(bad)
+    assert window.current_spec().shape == ICON and no_modal_dialogs[-1].startswith("Could Not Use SVG")
+
+    window.use_text_button.click()
+    assert window.current_spec().shape is None and not window.text_edit.isHidden()
+    assert window.open_recipe(recipe) and window.current_spec().shape == ICON
+
+    data = json.loads(recipe.read_text())
+    data["shape"] = "missing.svg"
+    recipe.write_text(json.dumps(data))
+    assert window.open_recipe(recipe) and window.current_spec().shape is None
+    assert "Cannot use the SVG shape" in no_modal_dialogs[-1]

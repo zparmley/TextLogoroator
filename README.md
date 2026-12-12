@@ -7,7 +7,7 @@
 
 Make stylized text logos. TextLogoroator draws your text in any installed font,
 fills the letters with patterns (dots, lines, crosses, hashes, stars or any
-character), and saves a PNG. Stack several patterns as layers, and let color,
+character), and saves a PNG or SVG. Stack several patterns as layers, and let color,
 opacity, size or spacing fade across the text.
 
 Use the desktop app (PySide6) or the command line. Colors come from the included
@@ -33,7 +33,7 @@ Developed and tested on macOS. Linux and Windows should work, but are untested.
 uv run textlogoroator gui
 ```
 
-Type your text, choose a theme, adjust the layers, then click **Export PNG…**.
+Type your text, choose a theme, adjust the layers, then click **Export…**.
 
 On macOS, this also creates a small `TextLogoroator.app` in
 `~/.local/share/textlogoroator`, which gives the app its name and icon.
@@ -43,6 +43,13 @@ On macOS, this also creates a small `TextLogoroator.app` in
 ```bash
 uv run textlogoroator render "LOGO" --theme src/textlogoroator/assets/themes/sample.json -o logo.png
 ```
+
+To draw an SVG file instead of text, use `--shape icon.svg` (or **SVG Shape…** in the
+app). Its colors are not used; the patterns fill everything that is not transparent, and
+`--size` is its height.
+
+To save an SVG instead, end the name in `.svg`. The letters become shapes, so the
+SVG looks right on computers that do not have the font.
 
 More examples. These use a shell variable for the theme, so they need a
 macOS or Linux shell:
@@ -96,7 +103,7 @@ uv run textlogoroator render "LOGO" --theme src/textlogoroator/assets/themes/sam
 uv run textlogoroator render --recipe logo.recipe.json
 ```
 
-A recipe also says where to save its PNG, and replaces a file that is already
+A recipe also says where to save its logo, and replaces a file that is already
 there. If somebody else made the recipe, choose the file yourself with `-o`. See
 [Recipes](docs/design.md#recipes).
 

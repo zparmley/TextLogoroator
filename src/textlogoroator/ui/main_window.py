@@ -38,11 +38,13 @@ from PySide6.QtWidgets import (
 )
 
 from textlogoroator.cli import render_argv
+from textlogoroator.export import save_logo
 from textlogoroator.fonts import FontError, is_font_file, resolve_font
 from textlogoroator.gradient import Gradient, gradient_limits
 from textlogoroator.paints import PAINT_SETS, PaintError, font_fields, get_paint_set
 from textlogoroator.recipes import RECIPE_SUFFIX, Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, fade_box, render_logo
+from textlogoroator.shapes import ShapeError, shape_mask
 from textlogoroator.spec import (
     DEFAULT_PADDING,
     DEFAULT_PAINT,
@@ -65,6 +67,7 @@ from textlogoroator.ui.settings import (
     EXPORT_DIR,
     FONT_DIR,
     RECIPE_DIR,
+    SHAPE_DIR,
     THEME_DIR,
     RecentDirs,
     default_settings_path,
@@ -82,6 +85,21 @@ RENDER_DEBOUNCE_MS = 150
 _HIDDEN_LAYER_COLOR = QColor("#A3ABB8")
 _RECIPE_FILTER = "Recipe Files (*.recipe.json *.json);;All Files (*)"
 _RENDER_ERRORS = (ThemeError, FontError, PaintError, RenderError, OSError)
+_EXPORT_FILTERS = {".png": "PNG Images (*.png)", ".svg": "SVG Images (*.svg)"}
+
+
+def _with_export_suffix(path: Path, before: str = "", after: str = "") -> Path:
+    """``path`` with a suffix that says which type to export.
+
+    ``before`` and ``after`` are the file dialog's filters as it opened and closed. Some
+    dialogs keep the old suffix when the user changes the filter.
+    """
+    wanted = next((suffix for suffix, name in _EXPORT_FILTERS.items() if name == after), ".png")
+    if path.suffix.lower() not in _EXPORT_FILTERS:
+        return path.with_name(path.name + wanted)
+    if after in _EXPORT_FILTERS.values() and before != after and _EXPORT_FILTERS[path.suffix.lower()] == before:
+        return path.with_suffix(wanted)
+    return path
 
 
 def _swatch_icon(rgb: RGB, size: int = 14) -> QIcon:
@@ -241,6 +259,7 @@ class MainWindow(QMainWindow):
         self._opened_themes: list[_ThemeChoice] = []  # from the last file that is not bundled
         self._theme_choices: list[_ThemeChoice] = []  # in the theme combo
         self._palette: Palette | None = None
+        self._shape: Path | None = None  # an SVG drawn instead of the text
         self._preview_spec: LogoSpec | None = None  # the logo shown in the preview
         self._fade_boxes: dict[str, tuple[int, int, int, int] | None] = {}  # its gradient boxes, by span
         self._theme_file_missing = False  # showing colors saved in a recipe
@@ -308,7 +327,53 @@ class MainWindow(QMainWindow):
         self.text_edit.setTabChangesFocus(True)
         self.text_edit.textChanged.connect(self.schedule_render)
         layout.addWidget(self.text_edit)
+        self.shape_label = QLabel()
+        self.shape_label.setMinimumWidth(10)
+        self.shape_label.setVisible(False)
+        layout.addWidget(self.shape_label)
+        row = QHBoxLayout()
+        self.shape_button = QPushButton("SVG Shape…")
+        self.shape_button.setToolTip("Draw an SVG file instead of the text. Its colors are not used")
+        self.shape_button.clicked.connect(self._open_shape_dialog)
+        row.addWidget(self.shape_button)
+        self.use_text_button = QPushButton("Use Text")
+        self.use_text_button.setVisible(False)
+        self.use_text_button.clicked.connect(lambda: self.set_shape(None))
+        row.addWidget(self.use_text_button)
+        row.addStretch(1)
+        layout.addLayout(row)
         return box
+
+    def _open_shape_dialog(self) -> None:
+        start = self.recent_dirs.get(SHAPE_DIR) or Path.home()
+        path, _ = QFileDialog.getOpenFileName(self, "Choose SVG Shape", str(start), "SVG Files (*.svg);;All Files (*)")
+        if path and self.set_shape(path):
+            self.recent_dirs.set(SHAPE_DIR, Path(path).parent)
+
+    def set_shape(self, path: str | Path | None, warn: bool = True) -> bool:
+        """Draw an SVG instead of the text, or the text again if ``path`` is ``None``.
+
+        Returns ``False`` if the file cannot be used, and shows a warning if ``warn``.
+        """
+        if path is not None:
+            path = Path(path).expanduser().absolute()
+            try:
+                shape_mask(path, 32)
+            except ShapeError as exc:
+                if warn:
+                    QMessageBox.warning(self, "Could Not Use SVG", str(exc))
+                return False
+        self._shape = path
+        self.text_edit.setVisible(path is None)
+        self.shape_label.setVisible(path is not None)
+        self.use_text_button.setVisible(path is not None)
+        self.shape_button.setText("Change SVG…" if path is not None else "SVG Shape…")
+        if path is not None:
+            self.shape_label.setText(f"Shape: {path.name}")
+            self.shape_label.setToolTip(str(path))
+        self.size_spin.setToolTip("Height of the shape" if path is not None else "Font size")
+        self.schedule_render()
+        return True
 
     def _build_font_group(self) -> QGroupBox:
         box = QGroupBox("Font")
@@ -520,9 +585,10 @@ class MainWindow(QMainWindow):
         self.copy_command_button.setToolTip("Copy the textlogoroator render command for these settings")
         self.copy_command_button.clicked.connect(self.copy_cli_command)
         buttons.addWidget(self.copy_command_button)
-        self.export_button = QPushButton("Export PNG…")
+        self.export_button = QPushButton("Export…")
         self.export_button.setObjectName("primaryButton")
-        self.export_button.clicked.connect(lambda: self.export_png())
+        self.export_button.setToolTip("Save the logo as a PNG or SVG file")
+        self.export_button.clicked.connect(lambda: self.export_logo())
         buttons.addWidget(self.export_button)
         layout.addLayout(buttons)
         return box
@@ -928,6 +994,7 @@ class MainWindow(QMainWindow):
         first = layers[0]
         return LogoSpec(
             text=self.text_edit.toPlainText(),
+            shape=self._shape,
             palette=self._palette,
             font=self.font_picker.font(),
             size=self.size_spin.value(),
@@ -1002,10 +1069,14 @@ class MainWindow(QMainWindow):
         return Path(pictures) if pictures and Path(pictures).is_dir() else Path.home()
 
     def default_export_name(self) -> str:
-        return f"{slugify(self.text_edit.toPlainText())}.png"
+        suffix = self._last_export.suffix if self._last_export is not None else ".png"
+        return f"{self._slug()}{suffix}"
 
-    def export_png(self, path: str | Path | None = None) -> Path | None:
-        """Render at full quality and save a PNG. Asks for a path when ``path`` is ``None``."""
+    def _slug(self) -> str:
+        return slugify(self._shape.stem if self._shape is not None else self.text_edit.toPlainText())
+
+    def export_logo(self, path: str | Path | None = None) -> Path | None:
+        """Save the logo as a PNG at full quality, or as an SVG. Asks for a path when ``path`` is ``None``."""
         spec = self.current_spec()
         if spec is None:
             return None
@@ -1013,23 +1084,28 @@ class MainWindow(QMainWindow):
             start = self.default_export_dir() / self.default_export_name()
             if self._recipe_output is not None and self._recipe_output.parent.is_dir():
                 start = self._recipe_output
-            chosen, _ = QFileDialog.getSaveFileName(self, "Export PNG", str(start), "PNG Images (*.png)")
+            before = _EXPORT_FILTERS.get(start.suffix.lower(), _EXPORT_FILTERS[".png"])
+            chosen, after = QFileDialog.getSaveFileName(
+                self, "Export", str(start), ";;".join(_EXPORT_FILTERS.values()), before
+            )
             if not chosen:
                 return None
-            path = chosen
-        target = Path(path)
-        if target.suffix.lower() != ".png":
-            target = target.with_name(target.name + ".png")
+            path = _with_export_suffix(Path(chosen), before, after)
+            # The dialog only asked about the name as typed.
+            if path != Path(chosen) and path.exists() and QMessageBox.question(
+                self, "Export", f"{path.name} already exists. Replace it?"
+            ) != QMessageBox.StandardButton.Yes:
+                return None
+        target = _with_export_suffix(Path(path))
         try:
-            image = render_logo(spec)
-            image.save(target, format="PNG")
+            width, height = save_logo(spec, target)
         except _RENDER_ERRORS as exc:
             QMessageBox.warning(self, "Export Failed", str(exc))
             return None
         self._last_export = target
         self._recipe_output = None
         self.recent_dirs.set(EXPORT_DIR, target.parent)
-        self.statusBar().showMessage(f"Exported {target.name} ({image.width}×{image.height})", 5000)
+        self.statusBar().showMessage(f"Exported {target.name} ({width}×{height})", 5000)
         return target
 
     def cli_command(self) -> str | None:
@@ -1056,7 +1132,7 @@ class MainWindow(QMainWindow):
         if self._recipe_path is not None and self._recipe_path.parent.is_dir():
             return self._recipe_path
         folder = self.recent_dirs.get(RECIPE_DIR) or self.default_export_dir()
-        return folder / f"{slugify(self.text_edit.toPlainText())}{RECIPE_SUFFIX}"
+        return folder / f"{self._slug()}{RECIPE_SUFFIX}"
 
     def _save_recipe_dialog(self) -> None:
         chosen, _ = QFileDialog.getSaveFileName(
@@ -1080,7 +1156,7 @@ class MainWindow(QMainWindow):
         if spec is None:
             return None
         target = Path(path)
-        # Not exported yet: put the PNG beside the recipe.
+        # Not exported yet: put the logo beside the recipe.
         output = self._last_export or target.parent / self.default_export_name()
         try:
             saved = save_recipe(Recipe.from_spec(spec, self._theme_path, output), target)
@@ -1136,6 +1212,10 @@ class MainWindow(QMainWindow):
         self.transparent_check.setChecked(recipe.transparent)
 
         self.text_edit.setPlainText(recipe.text)
+        if not (recipe.shape is not None and self.set_shape(recipe.shape, warn=False)):
+            if recipe.shape is not None:
+                notes.append(f"Cannot use the SVG shape {recipe.shape}. Showing the text.")
+            self.set_shape(None)
         try:
             face = resolve_font(recipe.font)
             if recipe.font is not None and is_font_file(recipe.font):

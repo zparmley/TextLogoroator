@@ -21,7 +21,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 
@@ -29,6 +29,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 from textlogoroator.paints import Letters, register
 from textlogoroator.paints._grid import rotated_basis
+from textlogoroator.paints._shapes import Circle, Polygon, Shape, Stripe, draw_shapes
 from textlogoroator.themes import PaintColors
 
 if TYPE_CHECKING:
@@ -63,6 +64,10 @@ class LinesParams:
             "help": "Line ends: butt (flat at the end), square (flat, extended by half the width), "
             "round, pointed",
         },
+    )
+    clip: bool = field(
+        default=False,
+        metadata={"help": "Cut lines at the letter edges. Lines with no overhang and butt ends are always cut"},
     )
 
 
@@ -165,7 +170,7 @@ def _band_row(rotated: Image.Image, top: int, bottom: int) -> bytes:
 
 def segment_polygons(
     segment: Segment, params: LinesParams, size: tuple[int, int], width_at: WidthAt | None = None
-) -> tuple[list[tuple[float, float]], list[tuple[float, float, float, float]]]:
+) -> tuple[list[tuple[float, float]], list[Circle]]:
     """Polygon (and end circles for round caps) for one segment, after overhang and cap."""
     t, s0, s1 = segment
     s0 -= params.overhang
@@ -193,13 +198,12 @@ def segment_polygons(
     upper = [pt(s, -half[s]) for s in along]
     lower = [pt(s, half[s]) for s in reversed(along)]
     polygon = upper + lower
-    circles: list[tuple[float, float, float, float]] = []
+    circles: list[Circle] = []
     if params.cap == "pointed":
         polygon = [*upper, pt(s1 + r1, 0), *lower, pt(s0 - r0, 0)]
     elif params.cap == "round":
         for s, r in ((s0, r0), (s1, r1)):
-            x, y = pt(s, 0)
-            circles.append((x - r, y - r, x + r, y + r))
+            circles.append(Circle(*pt(s, 0), r))
     return polygon, circles
 
 
@@ -235,6 +239,9 @@ class Lines:
     stretch = False
 
     def needs_clip(self, params: LinesParams) -> bool:
+        return params.clip or self._plain(params)
+
+    def _plain(self, params: LinesParams) -> bool:
         # The classic look: full-canvas stripes clipped to the letter outlines.
         return not self.stretch and params.overhang == 0 and params.cap == "butt"
 
@@ -248,8 +255,17 @@ class Lines:
         vary: Vary | None = None,
     ) -> Image.Image:
         layer = Image.new("RGBA", size, (0, 0, 0, 0))
-        draw = ImageDraw.Draw(layer)
-        fill = (*colors.paint, 255)
+        draw_shapes(ImageDraw.Draw(layer), self.shapes(size, mask, params, letters, vary), (*colors.paint, 255))
+        return layer
+
+    def shapes(
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        params: LinesParams,
+        letters: Letters | None = None,
+        vary: Vary | None = None,
+    ) -> Iterator[Shape]:
         width_at = None
         u, v = rotated_basis(params.angle)
         cx, cy = size[0] / 2, size[1] / 2
@@ -261,7 +277,7 @@ class Lines:
             widest = max(end.width for end in vary.ends)
             params = dataclasses.replace(params, width=widest)
         if params.width < _MIN_WIDTH / 2:
-            return layer
+            return
         limit = math.hypot(*size) / 2 + params.width
         if vary is not None and vary.ends[0].spacing != vary.ends[1].spacing:
             at = vary.across(v, (cx, cy))
@@ -269,10 +285,10 @@ class Lines:
         else:
             n = math.ceil(limit / params.spacing) + 1
             stripes = [k * params.spacing for k in range(-n, n + 1)]
-        if self.needs_clip(params) and width_at is None:
-            self._paint_stripes(draw, size, params, stripes, fill)
-            return layer
-        if self.needs_clip(params):
+        if self._plain(params) and width_at is None:
+            yield from self._stripes(size, params, stripes)
+            return
+        if self._plain(params):
             half = math.hypot(*size) / 2
             segments = [(t, -half, half) for t in stripes]
         else:
@@ -283,10 +299,8 @@ class Lines:
         for segment in segments:
             polygon, circles = segment_polygons(segment, params, size, width_at)
             if polygon:
-                draw.polygon(polygon, fill=fill)
-            for box in circles:
-                draw.ellipse(box, fill=fill)
-        return layer
+                yield Polygon(polygon)
+            yield from circles
 
     def _segments(
         self,
@@ -300,9 +314,7 @@ class Lines:
         return line_segments(mask, params, self.stretch, width_at=width_at, stripes=stripes)
 
     @staticmethod
-    def _paint_stripes(
-        draw: ImageDraw.ImageDraw, size: tuple[int, int], params: LinesParams, stripes: list[float], fill
-    ) -> None:
+    def _stripes(size: tuple[int, int], params: LinesParams, stripes: list[float]) -> Iterator[Stripe]:
         w, h = size
         width = max(1, round(params.width))
         cx, cy = w / 2, h / 2
@@ -310,11 +322,7 @@ class Lines:
         u, v = rotated_basis(params.angle)  # u: along the line, v: across lines
         for t in stripes:
             ox, oy = cx + t * v[0], cy + t * v[1]
-            draw.line(
-                (ox - half * u[0], oy - half * u[1], ox + half * u[0], oy + half * u[1]),
-                fill=fill,
-                width=width,
-            )
+            yield Stripe((ox - half * u[0], oy - half * u[1]), (ox + half * u[0], oy + half * u[1]), width)
 
 
 class LinesStretch(Lines):

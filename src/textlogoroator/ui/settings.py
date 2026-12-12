@@ -16,6 +16,7 @@ THEME_DIR = "theme_dir"
 FONT_DIR = "font_dir"
 EXPORT_DIR = "export_dir"
 RECIPE_DIR = "recipe_dir"
+SHAPE_DIR = "shape_dir"
 
 
 def app_data_dir() -> Path:

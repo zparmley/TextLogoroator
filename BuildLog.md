@@ -13,12 +13,12 @@ interpret this file.
 CLI (`textlogoroator render|fonts|paints|gui`) and PySide6 GUI render single-
 and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 `lines` and `lines-stretch` paint sets
-(lines take `overhang` and `cap`; `lines-stretch` takes `span`) and an x/y
+(lines take `overhang`, `cap` and `clip`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
-(`"Family:Style"`) or font files; no fonts are in the package. Recipes (JSON) save and
+(`"Family:Style"`) or font files; no fonts are in the package. An SVG file can replace the text (`--shape`). Logos are saved as PNG or SVG. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation, spacing and line width across the text. Repo is green:
-`uv run pytest` passes (439 passed, 0 failed). On macOS the GUI
+`uv run pytest` passes (501 passed, 0 failed). On macOS the GUI
 runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Living Docs
@@ -40,13 +40,21 @@ runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Next Steps
 
+- Read outlines from SVG shapes (for example with `picosvg`), so that an SVG export of an
+  SVG shape can clip patterns and fill the shape.
+- Decide whether SVG layers or groups should become separate shapes that each logo layer
+  can choose (phase 2).
+- Try **SVG Shape…** in the GUI with real SVG files (Inkscape, Illustrator, Figma exports).
+- Add SVG output for color and opacity gradients with `span` `letter`.
+- Try exported SVG files in Illustrator, Figma and Inkscape, and the **Export…** dialog on
+  macOS (change the file type to SVG).
 - Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
 - Try the GUI and the tests on Linux and Windows.
 - Try the gradient controls and preview handles by hand on macOS. The plan in
   [docs/plans/gradients.md](docs/plans/gradients.md) is done.
 - Click through the GUI manually on macOS: font picker (type-to-search
   popup, style list, **File…**), **Layers** stack (add, reorder, duplicate,
-  offset, opacity, toggle visibility, remove), file dialogs (**Open…**, **Export PNG…**,
+  offset, opacity, toggle visibility, remove), file dialogs (**Open…**, **Export…**,
   **Open Recipe…**, **Save Recipe…**),
   clipboard, and resizing.
 - Try `lines-stretch`, `span`, `overhang` and `cap` in the GUI on real logos. Check
@@ -1305,3 +1313,152 @@ MIT license, rewrote `README.md`, and corrected out-of-date documentation.
   another one.
 - `docs/design.md`, `docs/plans/gradients.md` — Removed old plans and version notes.
 - `.gitignore` — Local files.
+
+## 2026-12-07.13 Clip option for lines
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: paints, gui, cli
+
+### Summary
+
+`lines` and `lines-stretch` have a `clip` option, which cuts lines at the letter
+edges. The user asked for the clipping that `dots` and the marks have.
+
+### Outcomes
+
+- `clip` works in the GUI (**Clip** check box), the CLI (`--lines-clip`, `clip=true` in
+  `--layer`) and recipes. It is off by default.
+- Default renders are byte-identical before and after.
+- Verification: `uv run pytest` passes (447 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-079**: `clip` is a separate check box, not a `placement` choice — Lines have no
+  center, so `placement` `center` has no meaning for them.
+
+### Findings
+
+- `lines-stretch` with `clip` looks like `lines`, because the lines between letters are
+  cut away. The exception is a negative `overhang`, which shortens only the ends of
+  the stretched line.
+
+### Next Steps
+
+- Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
+- Try the GUI and the tests on Linux and Windows.
+
+### Changelog
+
+- `src/textlogoroator/paints/lines.py` — `LinesParams.clip`.
+- `tests/test_lines.py` — Clip tests. `docs/design.md` — `clip`.
+
+## 2026-12-08.0 SVG export, stage 1
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, paints, gui, cli, recipes
+
+### Summary
+
+Logos can be saved as SVG in the GUI, the CLI and recipes. Stage 1 covers everything
+except color and opacity gradients that restart on each letter.
+
+### Outcomes
+
+- A file name that ends in `.svg` saves an SVG. The GUI button is now **Export…**.
+- An SVG contains letter outlines, so it does not need the font.
+- A color or opacity gradient with `span` `letter` gives an error in SVG.
+- PNG output did not change: 152 renders are byte-identical before and after.
+- Verification: `uv run pytest` passes (487 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-080**: Read letter outlines with `fonttools` — Pillow does not give outlines.
+  (Rejected: Qt's `QRawFont`, which cannot choose a face in a font collection)
+- **D-081**: Test SVG files with `resvg-py` (development only) — It needs no system
+  library, unlike CairoSVG.
+- **D-082**: Clip with `<clipPath>`, and do not cut the shapes — Browsers and drawing
+  programs support it. Cutting machines can need cut shapes, which is a larger task.
+- **D-083**: An SVG has exact shapes — It does not copy the rounding of Pillow.
+- **D-084**: Recipes accept a `.svg` `output` — A recipe from elsewhere can now replace an
+  SVG file as well as a PNG file.
+
+### Findings
+
+- Pillow fills polygon edges inclusively, so thin lines are slightly thicker in a PNG than in
+  an SVG. The difference is smaller with more supersampling.
+- Outlines were compared with Pillow for 820 installed faces. No face gave an error. 14
+  faces differ at thin strokes; those examined differ because Pillow hints letters (`Charter:Italic` most).
+
+### Next Steps
+
+- Add SVG output for color and opacity gradients with `span` `letter`.
+- Try exported SVG files in Illustrator, Figma and Inkscape, and the **Export…** dialog on
+  macOS (change the file type to SVG).
+- Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
+- Try the GUI and the tests on Linux and Windows.
+
+### Changelog
+
+- `src/textlogoroator/svg.py`, `outlines.py`, `export.py` — New.
+- `src/textlogoroator/paints/` — `_shapes.py`; `shapes()` in each paint set.
+- `src/textlogoroator/render.py` — `letter_positions`, `resolve_layers` and `layer_fade`,
+  shared with `svg.py`.
+- `src/textlogoroator/ui/main_window.py` — `export_png` is now `export_logo`.
+- `tests/test_svg.py` — New. `docs/design.md` — SVG Output.
+
+## 2026-12-10.0 SVG shapes instead of text
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, gui, cli, recipes
+
+### Summary
+
+An SVG file can replace the text. The patterns fill the flat shape of the SVG. This is
+phase 1: the user chose an SVG instead of text, not next to it.
+
+### Outcomes
+
+- The GUI has **SVG Shape…** and **Use Text** in the Text box. The CLI has `--shape`, and
+  recipes save `shape` as a relative path.
+- Every paint set, gradient and layer option works with a shape. Each separate piece of the
+  drawing counts as a letter.
+- An SVG export of a shape works only if no layer is clipped and there is no base fill.
+- PNG output of text logos did not change (152 renders are byte-identical).
+- Verification: `uv run pytest` passes (501 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-085**: Draw shapes with `resvg-py`, now a runtime dependency — It supports most of SVG,
+  and the core does not depend on Qt. (Rejected: Qt's `QSvgRenderer`, which supports less)
+- **D-086**: `size` is the shape's height — A shape has no font size; height matches how
+  text size behaves.
+- **D-087**: A letter is a connected piece of the drawn shape, found from pixel runs
+  (`shapes.pieces`) — It needs no SVG parsing. (Rejected: top-level SVG elements, which
+  can overlap or contain several pieces)
+- **D-088**: On the CLI, text replaces a recipe's shape, and text with `--shape` is an
+  error.
+
+### Findings
+
+- resvg spends most of its time on large canvases: a shape 1500 px high at `supersample`
+  4 (12000 × 6000 px) takes about 2.4 s to draw; normal sizes take less than 0.1 s.
+- A stroke that touches another part makes one piece: in the test icon, the line under the
+  ring joins the ring.
+
+### Next Steps
+
+- Read outlines from SVG shapes (for example with `picosvg`), so that an SVG export of an
+  SVG shape can clip patterns and fill the shape.
+- Decide whether SVG layers or groups should become separate shapes that each logo layer
+  can choose (phase 2).
+- Try **SVG Shape…** in the GUI with real SVG files (Inkscape, Illustrator, Figma exports).
+- Push the repository to GitHub. The README assumes `zparmley/TextLogoroator`.
+
+### Changelog
+
+- `src/textlogoroator/shapes.py` — New: `shape_mask`, `pieces`.
+- `src/textlogoroator/spec.py`, `render.py` — `LogoSpec.shape`; masks and letters from a shape.
+- `src/textlogoroator/recipes.py`, `cli.py` — `shape`, `--shape`.
+- `src/textlogoroator/ui/main_window.py` — `set_shape`, **SVG Shape…**, **Use Text**.
+- `tests/test_shapes.py`, `tests/fixtures/shapes/icon.svg` — New.
+- `pyproject.toml` — `resvg-py` is a runtime dependency.

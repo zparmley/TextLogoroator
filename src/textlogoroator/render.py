@@ -5,29 +5,61 @@ from __future__ import annotations
 import dataclasses
 import math
 import unicodedata
+from collections.abc import Iterator
 from functools import cache
+from typing import Any, NamedTuple
 
 from PIL import Image, ImageChops, ImageDraw
 
 from textlogoroator.fonts import load_font
 from textlogoroator.gradient import GradientField, LetterField, validate_gradient
-from textlogoroator.paints import LetterMask, font_fields, get_paint_set, param_fields, scale_params, validate_params
-from textlogoroator.spec import LogoSpec
-from textlogoroator.themes import resolve_colors
+from textlogoroator.paints import (
+    LetterMask,
+    Letters,
+    PaintSet,
+    font_fields,
+    get_paint_set,
+    param_fields,
+    scale_params,
+    validate_params,
+)
+from textlogoroator.shapes import ShapeError, pieces, shape_mask
+from textlogoroator.spec import LogoSpec, PaintLayer
+from textlogoroator.themes import RGB, PaintColors, resolve_colors
 
 
 class RenderError(ValueError):
     """Raised when a LogoSpec cannot be rendered."""
 
 
-def _layout(spec: LogoSpec, ss: int):
-    """Return ``(font, origin, canvas_size, output_size)`` for the text at ``ss`` x output size."""
+def _check_sizes(spec: LogoSpec, ss: int) -> None:
     if ss < 1:
         raise RenderError(f"supersample must be at least 1, got {ss}")
-    if not spec.text.strip():
-        raise RenderError("Text must not be empty")
+    if spec.size < 1:
+        raise RenderError(f"size must be at least 1, got {spec.size}")
     if spec.padding < 0:
         raise RenderError(f"padding must be at least 0, got {spec.padding}")
+
+
+def _shape_mask(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int]]:
+    """The SVG shape centered on its canvas, like the text in ``text_mask``."""
+    _check_sizes(spec, ss)
+    assert spec.shape is not None
+    try:
+        shape = shape_mask(spec.shape, spec.size * ss)
+    except ShapeError as exc:
+        raise RenderError(str(exc)) from exc
+    out = (math.ceil(shape.width / ss) + 2 * spec.padding, spec.size + 2 * spec.padding)
+    mask = Image.new("L", (out[0] * ss, out[1] * ss), 0)
+    mask.paste(shape, ((mask.width - shape.width) // 2, spec.padding * ss))
+    return mask, out
+
+
+def _layout(spec: LogoSpec, ss: int):
+    """Return ``(font, origin, canvas_size, output_size)`` for the text at ``ss`` x output size."""
+    _check_sizes(spec, ss)
+    if not spec.text.strip():
+        raise RenderError("Text must not be empty")
 
     font = load_font(spec.font, spec.size * ss)
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
@@ -48,6 +80,8 @@ def text_mask(spec: LogoSpec, supersample: int | None = None) -> tuple[Image.Ima
     Multi-line text (``\\n``) is centre-aligned.
     """
     ss = spec.supersample if supersample is None else supersample
+    if spec.shape is not None:
+        return _shape_mask(spec, ss)
     font, origin, canvas, out_size = _layout(spec, ss)
     mask = Image.new("L", canvas, 0)
     ImageDraw.Draw(mask).multiline_text(origin, spec.text, font=font, fill=255, align="center")
@@ -65,30 +99,44 @@ def _clusters(line: str) -> list[tuple[int, int]]:
     return spans
 
 
-def letter_masks(spec: LogoSpec, supersample: int | None = None) -> list[LetterMask]:
-    """One cropped mask per visible character, placed as in ``text_mask``.
+def letter_positions(spec: LogoSpec, ss: int) -> Iterator[tuple[str, float, float]]:
+    """``(character, x, y)`` of the top left of each character at ``ss`` x output size, placed as in ``text_mask``.
 
     Assumes left-to-right text without ligatures (Pillow's basic layout).
     """
-    ss = spec.supersample if supersample is None else supersample
-    font, (ox, oy), canvas, _ = _layout(spec, ss)
+    if spec.shape is not None:
+        raise RenderError("An SVG shape has no characters")
+    font, (ox, oy), _, _ = _layout(spec, ss)
     lines = spec.text.split("\n")
     # Mirrors ImageDraw.multiline_text(align="center") with its default spacing of 4.
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
     line_height = probe.textbbox((0, 0), "A", font=font)[3] + 4
     widths = [font.getlength(line) for line in lines]
-    masks: list[LetterMask] = []
     for row, line in enumerate(lines):
         x0 = ox + (max(widths) - widths[row]) / 2
         for start, end in _clusters(line):
             cluster = line[start:end]
             # Measure with the preceding text so that kerning is included.
             x = x0 + font.getlength(line[:end]) - font.getlength(cluster)
-            mask = Image.new("L", canvas, 0)
-            ImageDraw.Draw(mask).text((x, oy + row * line_height), cluster, font=font, fill=255)
-            box = mask.getbbox()
-            if box is not None:
-                masks.append(LetterMask(mask.crop(box), box[:2]))
+            yield cluster, x, oy + row * line_height
+
+
+def letter_masks(spec: LogoSpec, supersample: int | None = None) -> list[LetterMask]:
+    """One cropped mask per visible character, placed as in ``text_mask``.
+
+    For an SVG shape, one mask per separate piece of the shape.
+    """
+    ss = spec.supersample if supersample is None else supersample
+    if spec.shape is not None:
+        return [LetterMask(mask, offset) for mask, offset in pieces(text_mask(spec, ss)[0])]
+    font, _, canvas, _ = _layout(spec, ss)
+    masks: list[LetterMask] = []
+    for cluster, x, y in letter_positions(spec, ss):
+        mask = Image.new("L", canvas, 0)
+        ImageDraw.Draw(mask).text((x, y), cluster, font=font, fill=255)
+        box = mask.getbbox()
+        if box is not None:
+            masks.append(LetterMask(mask.crop(box), box[:2]))
     return masks
 
 
@@ -100,8 +148,18 @@ def fade_box(spec: LogoSpec, span: str) -> tuple[int, int, int, int] | None:
     return text_mask(spec, 1)[0].getbbox()
 
 
-def render_logo(spec: LogoSpec) -> Image.Image:
-    """Render a logo. Returns ``RGBA`` if ``spec.transparent`` else ``RGB``."""
+class ResolvedLayer(NamedTuple):
+    """A visible layer that has passed its checks, with its colors."""
+
+    layer: PaintLayer
+    paint_set: PaintSet
+    params: Any  # in output pixels
+    colors: PaintColors
+    to_color: RGB | None
+
+
+def resolve_layers(spec: LogoSpec) -> list[ResolvedLayer]:
+    """Check every layer, and return the visible ones."""
     resolved_layers = []
     for layer in spec.effective_layers():
         paint_set = get_paint_set(layer.paint)
@@ -118,8 +176,42 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         if layer.gradient is not None and layer.gradient.to_role is not None:
             to_color = spec.palette.get(layer.gradient.to_role)
         if layer.visible:
-            resolved_layers.append((layer, paint_set, params, layer_colors, to_color))
+            if spec.font is not None:
+                inherit = {f.name: spec.font for f in font_fields(paint_set) if not getattr(params, f.name)}
+                params = dataclasses.replace(params, **inherit)
+            resolved_layers.append(ResolvedLayer(layer, paint_set, params, layer_colors, to_color))
+    return resolved_layers
 
+
+class LayerFade(NamedTuple):
+    """What a layer's gradient does. All empty if the layer has none."""
+
+    field: GradientField | None = None
+    vary: dict[str, Any] = {}  # extra arguments for the paint set
+    opacity_to: float | None = None
+
+
+def layer_fade(resolved: ResolvedLayer, scaled: Any, mask: Image.Image, letters: Letters, ss: int) -> LayerFade:
+    """Place a layer's gradient on the canvas. ``scaled`` is its params at ``ss`` x output size."""
+    gradient, paint_set = resolved.layer.gradient, resolved.paint_set
+    if gradient is None or not gradient.active:
+        return LayerFade()
+    if gradient.span == "letter" and letters():
+        field = LetterField(gradient, letters(), mask.size)
+    else:
+        field = GradientField(gradient, mask.getbbox() or (0, 0, *mask.size))
+    ramps = dict(gradient.to)
+    opacity_to = ramps.pop("opacity", None)
+    if not ramps:
+        return LayerFade(field, {}, opacity_to)
+    lengths = {f.name for f in param_fields(paint_set) if f.metadata.get("unit") == "px"}
+    ramps = {name: value * ss if name in lengths else value for name, value in ramps.items()}
+    return LayerFade(field, {"vary": field.vary(paint_set, scaled, ramps)}, opacity_to)
+
+
+def render_logo(spec: LogoSpec) -> Image.Image:
+    """Render a logo. Returns ``RGBA`` if ``spec.transparent`` else ``RGB``."""
+    resolved_layers = resolve_layers(spec)
     base_colors = resolve_colors(spec.palette, spec.background_role, None, spec.base_role)
 
     ss = spec.supersample
@@ -135,23 +227,10 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         base.putalpha(mask)
         image.alpha_composite(base)
 
-    for layer, paint_set, params, layer_colors, to_color in resolved_layers:
-        if spec.font is not None:
-            inherit = {f.name: spec.font for f in font_fields(paint_set) if not getattr(params, f.name)}
-            params = dataclasses.replace(params, **inherit)
+    for resolved in resolved_layers:
+        layer, paint_set, params, layer_colors, to_color = resolved
         scaled = scale_params(paint_set, params, ss)
-        field, ramps, extra = None, {}, {}
-        if layer.gradient is not None and layer.gradient.active:
-            if layer.gradient.span == "letter" and letters():
-                field = LetterField(layer.gradient, letters(), canvas)
-            else:
-                field = GradientField(layer.gradient, mask.getbbox() or (0, 0, *canvas))
-            ramps = dict(layer.gradient.to)
-        opacity_to = ramps.pop("opacity", None)
-        if ramps:
-            lengths = {f.name for f in param_fields(paint_set) if f.metadata.get("unit") == "px"}
-            ramps = {name: value * ss if name in lengths else value for name, value in ramps.items()}
-            extra["vary"] = field.vary(paint_set, scaled, ramps)
+        field, extra, opacity_to = layer_fade(resolved, scaled, mask, letters, ss)
         painted = paint_set.paint(canvas, mask, layer_colors, scaled, letters, **extra)
         if to_color is not None:
             blend = field.colors(canvas, layer_colors.paint, to_color)

@@ -114,7 +114,7 @@ def test_save_refuses_to_replace_theme(spec, theme_file):
         ({"layers": [{"paint": "dots", "params": {"spacing": float("nan")}}]}, "must be a number"),
         ({"layers": [{"paint": "dots", "params": {"spacing": 0}}]}, "must be >= 1.0"),
         ({"font": "A", "font_file": "a.ttf"}, "both"),
-        ({"output": ".zshrc"}, "must be a .png file"),
+        ({"output": ".zshrc"}, "must be a .png or .svg file"),
     ],
 )
 def test_invalid_recipes(change, message, tmp_path):

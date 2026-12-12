@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,7 @@ from PIL import Image, ImageDraw
 
 from textlogoroator.paints import Letters, register
 from textlogoroator.paints._grid import mark_points
+from textlogoroator.paints._shapes import Circle, draw_shapes
 from textlogoroator.themes import PaintColors
 
 if TYPE_CHECKING:
@@ -52,10 +54,19 @@ class Dots:
         letters: Letters | None = None,
         vary: Vary | None = None,
     ) -> Image.Image:
-        w, h = size
         layer = Image.new("RGBA", size, (0, 0, 0, 0))
-        draw = ImageDraw.Draw(layer)
-        fill = (*colors.paint, 255)
+        draw_shapes(ImageDraw.Draw(layer), self.shapes(size, mask, params, letters, vary), (*colors.paint, 255))
+        return layer
+
+    def shapes(
+        self,
+        size: tuple[int, int],
+        mask: Image.Image,
+        params: DotsParams,
+        letters: Letters | None = None,
+        vary: Vary | None = None,
+    ) -> Iterator[Circle]:
+        w, h = size
         check_center = params.placement == "center"
         px = mask.load()
 
@@ -66,8 +77,7 @@ class Dots:
             r = at.radius
             if r < 0.25 or x < -r or y < -r or x > w + r or y > h + r:
                 continue
-            draw.ellipse((x - r, y - r, x + r, y + r), fill=fill)
-        return layer
+            yield Circle(x, y, r)
 
 
 register(Dots())

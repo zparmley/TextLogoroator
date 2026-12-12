@@ -1,6 +1,6 @@
 """Recipe files: a portable JSON description of one complete logo.
 
-A recipe holds the text, theme, font, sizes, color roles, paint layers and
+A recipe holds the text (or SVG shape), theme, font, sizes, color roles, paint layers and
 output path. ``textlogoroator render --recipe`` replays it, and the GUI saves
 and reopens it. Modelled on ImageThemeExtractor's ``core/recipes.py``.
 See ``docs/design.md`` (Recipes).
@@ -53,6 +53,7 @@ class Recipe:
     supersample: int = DEFAULT_SUPERSAMPLE
     layers: tuple[PaintLayer, ...] = (PaintLayer(),)  # bottom to top
     output: Path | None = None
+    shape: Path | None = None  # an SVG file drawn instead of the text
 
     @classmethod
     def from_spec(cls, spec: LogoSpec, theme_path: str | Path | None, output: str | Path | None) -> Recipe:
@@ -70,6 +71,7 @@ class Recipe:
             supersample=spec.supersample,
             layers=spec.effective_layers(),
             output=Path(output) if output is not None else None,
+            shape=spec.shape,
         )
 
     def uses_saved_colors(self) -> bool:
@@ -97,6 +99,7 @@ class Recipe:
             transparent=self.transparent,
             supersample=self.supersample,
             layers=self.layers,
+            shape=self.shape,
         )
 
 
@@ -183,6 +186,8 @@ def recipe_to_dict(recipe: Recipe, base_dir: Path) -> dict[str, Any]:
     if recipe.output is not None:
         _check_output(recipe.output)
         data["output"] = _path_text(recipe.output, base_dir)
+    if recipe.shape is not None:
+        data["shape"] = _path_text(recipe.shape, base_dir)
     return data
 
 
@@ -201,9 +206,9 @@ def save_recipe(recipe: Recipe, path: str | Path) -> Path:
 
 
 def _check_output(path: Path) -> None:
-    # A recipe from elsewhere can overwrite a PNG, but must not overwrite other kinds of files.
-    if path.suffix.lower() != ".png":
-        raise RecipeError(f"Recipe 'output' must be a .png file, got {str(path)!r}")
+    # A recipe from elsewhere can overwrite a PNG or SVG, but must not overwrite other kinds of files.
+    if path.suffix.lower() not in (".png", ".svg"):
+        raise RecipeError(f"Recipe 'output' must be a .png or .svg file, got {str(path)!r}")
 
 
 _TYPE_NAMES = {str: "a string", int: "an integer", float: "a number", bool: "true or false", dict: "an object", list: "a list"}
@@ -336,7 +341,9 @@ def recipe_from_dict(data: Any, base_dir: Path) -> Recipe:
         output = _path_from(output_text, base_dir)
         _check_output(output)
 
+    shape_text = _get(data, "shape", str)
     return Recipe(
+        shape=_path_from(shape_text, base_dir) if shape_text is not None else None,
         text=text,
         theme_path=theme_path,
         theme_name=theme_name,

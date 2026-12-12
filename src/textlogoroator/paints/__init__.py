@@ -28,11 +28,12 @@ A paint set is an object registered in ``PAINT_SETS``. Each paint set has:
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple, Protocol
 
 from PIL import Image
 
+from textlogoroator.paints._shapes import Shape
 from textlogoroator.themes import PaintColors
 
 
@@ -59,6 +60,12 @@ class PaintSet(Protocol):
         letters: Letters | None = None,
         # Also ``vary``, if any field has ``gradient`` metadata.
     ) -> Image.Image: ...
+
+    def shapes(
+        self, size: tuple[int, int], mask: Image.Image, params: Any, letters: Letters | None = None
+    ) -> Iterator[Shape]:
+        """The same pattern as ``paint``, for an SVG. Takes ``vary`` as ``paint`` does."""
+        ...
 
     def needs_clip(self, params: Any) -> bool: ...
 

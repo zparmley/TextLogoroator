@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from textlogoroator.gradient import Gradient
@@ -48,6 +49,8 @@ class LogoSpec:
     base_role: str | None = None
     transparent: bool = False
     supersample: int = DEFAULT_SUPERSAMPLE
+    # An SVG file drawn instead of the text; ``size`` is then its height.
+    shape: Path | None = None
     # Ordered bottom-to-top paint layers. When set, overrides ``paint``,
     # ``paint_params``, and ``paint_role``.
     layers: tuple[PaintLayer, ...] | None = None
