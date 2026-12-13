@@ -49,9 +49,10 @@ app). Its colors are not used; the patterns fill everything that is not transpar
 `--size` is its height.
 
 A layer can fill only some parts of the SVG: its top-level elements, or its Inkscape
-layers. `uv run textlogoroator parts icon.svg` lists them; then, for example,
+layers. In the app, choose them in the layer's **Parts** menu, or click **One Layer per
+Part**. On the command line, `uv run textlogoroator parts icon.svg` lists them; then, for example,
 `--layer "lines:parts=1+2,fill=surface" --layer "dots:parts=3"`. `fill=` gives a layer a
-color under its pattern; it also works with text.
+color under its pattern (**Fill** in the app); it also works with text.
 
 To save an SVG instead, end the name in `.svg`. The letters become shapes, so the
 SVG looks right on computers that do not have the font. To fill or clip to an SVG

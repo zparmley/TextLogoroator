@@ -805,3 +805,58 @@ def test_svg_shape(window, tmp_path, monkeypatch, no_modal_dialogs):
     recipe.write_text(json.dumps(data))
     assert window.open_recipe(recipe) and window.current_spec().shape is None
     assert "Cannot use the SVG shape" in no_modal_dialogs[-1]
+
+
+def test_svg_parts(window, tmp_path, monkeypatch, no_modal_dialogs):
+    from .test_parts import LAYERS
+
+    form = window._editor_form
+    assert not form.isRowVisible(window.parts_button) and window.layers_from_parts_button.isHidden()
+    assert window.set_shape(LAYERS)
+    assert form.isRowVisible(window.parts_button) and not window.layers_from_parts_button.isHidden()
+    assert [a.text() for a in window.parts_button._menu.actions() if a.text()] == [
+        "Whole shape", "Back  (group of 1)", "Front  (group of 2)",
+    ]
+
+    # Choose parts in the menu: Whole shape unchecks them.
+    actions = {a.text().split()[0]: a for a in window.parts_button._menu.actions() if a.text()}
+    actions["Front"].trigger()
+    actions["Back"].trigger()
+    assert window.current_spec().layers[0].parts == ("Back", "Front")  # in drawing order
+    assert window.parts_button.text() == "Back, Front" and "Back, Front" in window.layer_list.item(0).text()
+    actions["Whole"].trigger()
+    assert window.current_spec().layers[0].parts == () and window.parts_button.text() == "Whole shape"
+    actions["Front"].trigger()
+
+    window.fill_combo.setCurrentIndex(window.fill_combo.findData("surface"))
+    assert window.current_spec().layers[0].fill_role == "surface"
+    assert window.refresh_preview()
+    assert "parts=Front" in window.cli_command() and "fill=surface" in window.cli_command()
+
+    # One layer for each part; the first keeps the old layer's settings.
+    window.add_layer()
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No))
+    assert not window.layers_from_parts() and len(window._layers) == 2
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    assert window.layers_from_parts()
+    layers = window.current_spec().layers
+    assert [layer.parts for layer in layers] == [("Back",), ("Front",)]
+    assert layers[0].fill_role == "surface" and layers[0].paint == "dots" and layers[1].paint != "dots"
+    assert window.refresh_preview()
+
+    # Selecting a layer shows its parts and fill; the recipe keeps them.
+    window.layer_list.setCurrentRow(1)  # the bottom layer
+    assert window.parts_button.text() == "Back" and window.fill_combo.currentData() == "surface"
+    recipe = window.save_recipe(tmp_path / "r.recipe.json")
+    window.use_text_button.click()  # text has no parts
+    assert all(not layer.parts for layer in window.current_spec().layers) and window.refresh_preview()
+    assert window.layers_from_parts_button.isHidden()
+    assert window.open_recipe(recipe)
+    assert [layer.parts for layer in window.current_spec().layers] == [("Back",), ("Front",)]
+
+    # A shape without a part that a layer uses: the layer fills the whole shape.
+    data = json.loads(recipe.read_text())
+    data["layers"][1]["parts"] = ["Side"]
+    recipe.write_text(json.dumps(data))
+    assert window.open_recipe(recipe)
+    assert window.current_spec().layers[1].parts == () and "no part 'Side'" in no_modal_dialogs[-1]

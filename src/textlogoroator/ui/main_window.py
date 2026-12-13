@@ -44,7 +44,7 @@ from textlogoroator.gradient import Gradient, gradient_limits
 from textlogoroator.paints import PAINT_SETS, PaintError, font_fields, get_paint_set
 from textlogoroator.recipes import RECIPE_SUFFIX, Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError, fade_box, render_logo
-from textlogoroator.shapes import ShapeError, shape_mask
+from textlogoroator.shapes import Part, ShapeError, shape_mask, shape_parts
 from textlogoroator.spec import (
     DEFAULT_PADDING,
     DEFAULT_PAINT,
@@ -77,6 +77,7 @@ from textlogoroator.ui.widgets.font_picker import FontPicker
 from textlogoroator.ui.widgets.gradient_editor import ColorRampRow, GradientEditor, RampRow
 from textlogoroator.ui.widgets.gradient_handles import GradientHandles
 from textlogoroator.ui.widgets.param_form import FontField, ParamForm
+from textlogoroator.ui.widgets.parts_button import PartsButton
 from textlogoroator.ui.widgets.preview import PreviewWidget
 
 DEFAULT_TEXT = "LOGO"
@@ -171,8 +172,7 @@ class _LayerState:
     offset_y: float = 0.0
     opacity: float = 100.0
     gradient: Gradient | None = None
-    # Kept from recipes; the GUI has no controls for these yet.
-    parts: tuple[str, ...] = ()
+    parts: tuple[str, ...] = ()  # of the SVG shape; empty: all of it
     fill_role: str | None = None
     params_by_paint: dict[str, Any] = field(
         default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
@@ -269,6 +269,7 @@ class MainWindow(QMainWindow):
         self._theme_choices: list[_ThemeChoice] = []  # in the theme combo
         self._palette: Palette | None = None
         self._shape: Path | None = None  # an SVG drawn instead of the text
+        self._parts: list[Part] = []  # of the shape
         self._preview_spec: LogoSpec | None = None  # the logo shown in the preview
         # Its gradient boxes, by span and parts.
         self._fade_boxes: dict[tuple[str, tuple[str, ...]], tuple[int, int, int, int] | None] = {}
@@ -365,15 +366,18 @@ class MainWindow(QMainWindow):
 
         Returns ``False`` if the file cannot be used, and shows a warning if ``warn``.
         """
+        parts: list[Part] = []
         if path is not None:
             path = Path(path).expanduser().absolute()
             try:
                 shape_mask(path, 32)
+                parts = shape_parts(path)
             except ShapeError as exc:
                 if warn:
                     QMessageBox.warning(self, "Could Not Use SVG", str(exc))
                 return False
         self._shape = path
+        self._set_parts(parts, warn)
         self.text_edit.setVisible(path is None)
         self.shape_label.setVisible(path is not None)
         self.use_text_button.setVisible(path is not None)
@@ -382,6 +386,52 @@ class MainWindow(QMainWindow):
             self.shape_label.setText(f"Shape: {path.name}")
             self.shape_label.setToolTip(str(path))
         self.size_spin.setToolTip("Height of the shape" if path is not None else "Font size")
+        self.schedule_render()
+        return True
+
+    def _set_parts(self, parts: list[Part], warn: bool = True) -> None:
+        """Offer the shape's parts to the layers. Layers lose parts that the shape does not have."""
+        self._parts = parts
+        names = {part.name for part in parts}
+        dropped = []
+        for layer in self._layers:
+            kept = tuple(name for name in layer.parts if name in names)
+            if kept != layer.parts:
+                dropped += [name for name in layer.parts if name not in names]
+                layer.parts = kept
+        self.parts_button.set_parts(parts)
+        self._editor_form.setRowVisible(self.parts_button, len(parts) > 1)
+        self.layers_from_parts_button.setVisible(len(parts) > 1)
+        self._refresh_layer_list()
+        self._sync_layer_editor()
+        if dropped and warn:
+            gone = ", ".join(dict.fromkeys(dropped))
+            self.statusBar().showMessage(f"The shape has no part {gone}; those layers now fill the whole shape", 6000)
+
+    def layers_from_parts(self) -> bool:
+        """Make one layer for each part of the shape, in drawing order. Asks before replacing several layers."""
+        if len(self._parts) < 2:
+            return False
+        if len(self._layers) > 1 and QMessageBox.question(
+            self,
+            "One Layer per Part",
+            f"Replace the {len(self._layers)} layers with one layer for each of the {len(self._parts)} parts?",
+        ) != QMessageBox.StandardButton.Yes:
+            return False
+        first = self._layers[0]
+        self._layers = []
+        for part in self._parts:
+            if not self._layers:
+                layer = first.clone()
+                layer.parts = (part.name,)
+            else:
+                used = [layer.role for layer in self._layers if layer.role is not None]
+                role = next_layer_role(self._palette, used, self.background_combo.currentData()) if self._palette else None
+                layer = _LayerState(paint=self._next_default_paint(), role=role, parts=(part.name,))
+            self._layers.append(layer)
+        self._selected_layer = len(self._layers) - 1
+        self._refresh_layer_list()
+        self._sync_layer_editor()
         self.schedule_render()
         return True
 
@@ -489,8 +539,13 @@ class MainWindow(QMainWindow):
         ):
             actions.addWidget(btn)
         layout.addLayout(actions)
+        self.layers_from_parts_button = QPushButton("One Layer per Part")
+        self.layers_from_parts_button.setToolTip("Make one layer for each part of the SVG shape")
+        self.layers_from_parts_button.clicked.connect(self.layers_from_parts)
+        self.layers_from_parts_button.setVisible(False)
+        layout.addWidget(self.layers_from_parts_button)
 
-        editor_form = QFormLayout()
+        editor_form = self._editor_form = QFormLayout()
         paint_row = QHBoxLayout()
         self.paint_set_combo = QComboBox()
         self.param_stack = _CurrentPageStack()
@@ -526,6 +581,17 @@ class MainWindow(QMainWindow):
         self.color_ramp.changed.connect(self._on_gradient_changed)
         self.color_ramp.changed.connect(lambda: self._update_layer_item(self._selected_layer))
         editor_form.addRow("Color", self.color_ramp)
+
+        self.fill_combo = QComboBox()
+        self.fill_combo.setToolTip("Fill this layer's letters (or parts) with a color under its pattern")
+        self.fill_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.fill_combo.setMinimumContentsLength(4)
+        self.fill_combo.currentIndexChanged.connect(self._on_layer_fill_changed)
+        editor_form.addRow("Fill", self.fill_combo)
+
+        self.parts_button = PartsButton()
+        self.parts_button.changed.connect(self._on_layer_parts_changed)
+        editor_form.addRow("Parts", self.parts_button)
 
         offset_row = QHBoxLayout()
         self.offset_spins: dict[str, QDoubleSpinBox] = {}
@@ -569,6 +635,7 @@ class MainWindow(QMainWindow):
         self.gradient_editor.changed.connect(self._on_gradient_changed)
         QVBoxLayout(self.gradient_box).addWidget(self.gradient_editor)
         layout.addWidget(self.gradient_box)
+        editor_form.setRowVisible(self.parts_button, False)
         self._refresh_layer_list()
         self._sync_layer_editor()
         return box
@@ -684,9 +751,11 @@ class MainWindow(QMainWindow):
             combo.setCurrentIndex(index)
             combo.blockSignals(False)
 
-        for combo in (self.paint_role_combo, self.to_role_combo):
+        for combo in (self.paint_role_combo, self.to_role_combo, self.fill_combo):
             combo.blockSignals(True)
             combo.clear()
+            if combo is self.fill_combo:
+                combo.addItem("None", None)
             for key, rgb in palette.colors.items():
                 combo.addItem(_swatch_icon(rgb), key, key)
             combo.blockSignals(False)
@@ -697,6 +766,8 @@ class MainWindow(QMainWindow):
             if layer.role not in palette.colors:
                 layer.role = next_layer_role(palette, used, bg_key)
             used.append(layer.role)
+            if layer.fill_role not in palette.colors:
+                layer.fill_role = None
             gradient = layer.gradient
             if gradient is not None and gradient.to_role is not None and gradient.to_role not in palette.colors:
                 to_role = next_layer_role(palette, [layer.role], bg_key)
@@ -739,10 +810,11 @@ class MainWindow(QMainWindow):
         return self._layers[self._selected_layer]
 
     def _layer_item_label(self, layer: _LayerState) -> str:
+        parts = f" · {', '.join(layer.parts)}" if layer.parts else ""
         if not layer.role:
-            return layer.paint
+            return layer.paint + parts
         fade = f" → {layer.gradient.to_role}" if layer.gradient is not None and layer.gradient.to_role else ""
-        return f"{layer.paint} ({layer.role}{fade})"
+        return f"{layer.paint} ({layer.role}{fade}){parts}"
 
     def _refresh_layer_list(self) -> None:
         """Rebuild the QListWidget rows from ``self._layers`` (top layer first)."""
@@ -810,6 +882,10 @@ class MainWindow(QMainWindow):
                 if idx >= 0:
                     self.paint_role_combo.setCurrentIndex(idx)
             self.paint_role_combo.blockSignals(False)
+            self.fill_combo.blockSignals(True)
+            self.fill_combo.setCurrentIndex(max(0, self.fill_combo.findData(layer.fill_role)) if layer.fill_role else 0)
+            self.fill_combo.blockSignals(False)
+            self.parts_button.set_selected(layer.parts)
             self._sync_gradient()
         finally:
             self._syncing_layer_ui = False
@@ -976,6 +1052,20 @@ class MainWindow(QMainWindow):
         self._current_layer().role = role
         self._update_bar_colors()
         self._update_layer_item(self._selected_layer)
+        self.schedule_render()
+
+    def _on_layer_fill_changed(self, _index: int) -> None:
+        if self._syncing_layer_ui:
+            return
+        self._current_layer().fill_role = self.fill_combo.currentData()
+        self.schedule_render()
+
+    def _on_layer_parts_changed(self) -> None:
+        if self._syncing_layer_ui:
+            return
+        self._current_layer().parts = self.parts_button.selected()
+        self._update_layer_item(self._selected_layer)
+        self._update_handles()
         self.schedule_render()
 
     def _on_layer_number_changed(self, name: str, value: float) -> None:
@@ -1205,6 +1295,7 @@ class MainWindow(QMainWindow):
         if missing and recipe.theme_path is not None:
             notes.append(f"Theme file not found: {recipe.theme_path}. Using the colors saved in the recipe.")
         roles = [recipe.background_role, recipe.base_role, *(layer.role for layer in recipe.layers)]
+        roles += [layer.fill_role for layer in recipe.layers]
         roles += [layer.gradient.to_role for layer in recipe.layers if layer.gradient is not None]
         for role in dict.fromkeys(r for r in roles if r is not None and r not in palette.colors):
             notes.append(f"The theme has no color {role!r}. Using a default color.")
@@ -1226,7 +1317,12 @@ class MainWindow(QMainWindow):
         if not (recipe.shape is not None and self.set_shape(recipe.shape, warn=False)):
             if recipe.shape is not None:
                 notes.append(f"Cannot use the SVG shape {recipe.shape}. Showing the text.")
-            self.set_shape(None)
+            self.set_shape(None, warn=False)
+        if self._shape is not None:
+            names = {part.name for part in self._parts}
+            gone = [n for layer in recipe.layers for n in layer.parts if n not in names]
+            for name in dict.fromkeys(gone):
+                notes.append(f"The shape has no part {name!r}. Its layers fill the whole shape.")
         try:
             face = resolve_font(recipe.font)
             if recipe.font is not None and is_font_file(recipe.font):

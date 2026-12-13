@@ -18,7 +18,7 @@ offset and opacity for each layer, using installed system fonts
 (`"Family:Style"`) or font files; no fonts are in the package. An SVG file can replace the text (`--shape`); a layer can fill only some of its parts, and any layer can have its own fill color. Logos are saved as PNG or SVG. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation, spacing and line width across the text. Repo is green:
-`uv run pytest` passes (558 passed, 0 failed). On macOS the GUI
+`uv run pytest` passes (559 passed, 0 failed). On macOS the GUI
 runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Living Docs
@@ -38,9 +38,8 @@ runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Next Steps
 
-- GUI for SVG parts and layer fills (stage 2): a **Parts** choice and a **Fill** color for
-  each layer, and **Layers from SVG**.
-- Try parts with real Inkscape, Illustrator and Figma files.
+- Try **Parts**, **Fill** and **One Layer per Part** by hand on macOS, with real Inkscape,
+  Illustrator, Affinity and Figma files.
 - Try **SVG Shape…** and SVG export with real SVG files (Inkscape, Illustrator, Figma),
   also with fills and clipped layers.
 - Try exported SVG files in Illustrator, Figma and Inkscape (also per-letter fades), and
@@ -1597,3 +1596,56 @@ come from its parts.
 - `tests/test_parts.py`, `tests/fixtures/shapes/layers.svg` — New.
 - `docs/design.md`, `README.md` — Parts and layer fills.
 - `pyproject.toml`, `uv.lock` — `lxml`.
+
+## 2026-12-13.1 GUI for SVG parts and layer fills (stage 2)
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: gui
+
+### Summary
+
+The GUI can now set a layer's parts and fill, and make one layer for each part of an SVG
+shape. This completes the SVG parts feature (stage 1 was `2026-12-13.0`).
+
+### Outcomes
+
+- Each layer has **Fill** (`None` or a theme role) and **Parts** (shown only for a shape
+  with two or more parts). The layer list shows each layer's parts.
+- **One Layer per Part** under the layer buttons makes one layer for each part.
+- Changing the shape drops parts that the new shape does not have; opening a recipe
+  notes them.
+- Offscreen screenshots with the human's `this_svg.svg` show the controls; the left
+  panel is 334 px wide (limit 342).
+- Verification: `uv run pytest` passes (559 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-098**: **Parts** is a combo box that opens a menu of check boxes, and the menu
+  stays open while items are clicked — It looks like the other layer controls, and
+  several parts can be chosen at once. (Rejected: a list with check boxes in the
+  panel, which takes height for every part)
+- **D-099**: **One Layer per Part** replaces the layers, and asks first if there is more
+  than one — A new layer stack for the parts is the usual intent. The first new layer
+  keeps the bottom layer's settings; the others get a new paint set and color, as **Add**
+  does.
+- **D-100**: When the shape changes, layers lose parts that it does not have, and fill
+  the whole shape — Then the logo still renders, without an error.
+
+### Findings
+
+- None.
+
+### Next Steps
+
+- Try **Parts**, **Fill** and **One Layer per Part** by hand on macOS, with real Inkscape,
+  Illustrator, Affinity and Figma files.
+- Try **SVG Shape…** and SVG export with real SVG files, also with fills and clipped
+  layers.
+
+### Changelog
+
+- `src/textlogoroator/ui/widgets/parts_button.py` — New: `PartsButton`.
+- `src/textlogoroator/ui/main_window.py` — **Fill**, **Parts**, **One Layer per Part**,
+  `set_shape` keeps parts current, recipe notes.
+- `tests/test_ui.py` — `test_svg_parts`.
+- `docs/design.md`, `README.md` — The GUI for parts and fills.

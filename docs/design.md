@@ -470,14 +470,21 @@ logo and version.
   - **Layers**: a top-to-bottom list of paint layers (each with an eye
     icon to hide or show it, a color swatch, and a paint/role label; hidden
     layers are dimmed), **Add / Dup / Remove / Up /
-    Down** buttons, and the selected-layer editor: paint-set combo, **Reset**,
-    per-layer **Color** role combo, X/Y **Offset**, **Opacity**, a **Gradient** section (shown
+    Down** buttons, **One Layer per Part** (for an SVG shape with parts; it asks before it
+    replaces several layers, and the first new layer keeps the settings of the bottom
+    layer), and the selected-layer editor: paint-set combo, **Reset**,
+    per-layer **Color** role combo, **Fill** (`None` or a role), **Parts** (for an SVG shape
+    with parts: a menu with **Whole shape** and a check box for each part, which stays open
+    so that several can be chosen; `ui.widgets.parts_button`), X/Y **Offset**, **Opacity**,
+    a **Gradient** section (shown
     when a ramp button makes a setting fade From → To; see the
     [gradients plan](plans/gradients.md); its handles can also be dragged on
     the preview while the mouse is over it), and the parameter form
     (`ui.widgets.param_form.ParamForm`) generated from the paint set's `Params`.
     Adding a layer picks an unused paint set and the next distinct theme role
-    (`themes.next_layer_role`).
+    (`themes.next_layer_role`). The layer list shows a layer's parts. When the shape
+    changes, layers lose the parts that the new shape does not have (a status message, or
+    a note when a recipe is opened); with text, layers have no parts.
 - **Preview** (`ui.widgets.preview.PreviewWidget`): the logo, scaled down to
   fit and never scaled up, over a checkerboard. A render error shows as a
   message in the preview, and export is disabled until the error is fixed.
