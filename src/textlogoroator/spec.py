@@ -29,6 +29,10 @@ class PaintLayer:
     offset_y: float = 0.0
     opacity: float = 100.0  # percent
     gradient: Gradient | None = None
+    # Names of the SVG shape's parts that this layer fills (``shapes.shape_parts``); empty: all of it.
+    parts: tuple[str, ...] = ()
+    # Theme key of a color that fills the layer's letters (or parts) under its pattern.
+    fill_role: str | None = None
 
 
 @dataclass(frozen=True)

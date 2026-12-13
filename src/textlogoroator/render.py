@@ -41,24 +41,39 @@ def _check_sizes(spec: LogoSpec, ss: int) -> None:
         raise RenderError(f"padding must be at least 0, got {spec.padding}")
 
 
-def shape_layout(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int], tuple[int, int]]:
-    """The SVG shape at ``ss`` x output size, its top left on the canvas, and the output size."""
+def shape_layout(
+    spec: LogoSpec, ss: int, parts: tuple[str, ...] = ()
+) -> tuple[Image.Image, tuple[int, int], tuple[int, int]]:
+    """The SVG shape (or only ``parts``) at ``ss`` x output size, its top left on the canvas, and the output size.
+
+    Parts are drawn on the whole drawing's area, so they are in the same place.
+    """
     _check_sizes(spec, ss)
     assert spec.shape is not None
     try:
-        shape = shape_mask(spec.shape, spec.size * ss)
+        shape = shape_mask(spec.shape, spec.size * ss, parts)
     except ShapeError as exc:
         raise RenderError(str(exc)) from exc
     out = (math.ceil(shape.width / ss) + 2 * spec.padding, spec.size + 2 * spec.padding)
     return shape, ((out[0] * ss - shape.width) // 2, spec.padding * ss), out
 
 
-def _shape_mask(spec: LogoSpec, ss: int) -> tuple[Image.Image, tuple[int, int]]:
+def _shape_mask(spec: LogoSpec, ss: int, parts: tuple[str, ...] = ()) -> tuple[Image.Image, tuple[int, int]]:
     """The SVG shape centered on its canvas, like the text in ``text_mask``."""
-    shape, origin, out = shape_layout(spec, ss)
+    shape, origin, out = shape_layout(spec, ss, parts)
     mask = Image.new("L", (out[0] * ss, out[1] * ss), 0)
     mask.paste(shape, origin)
     return mask, out
+
+
+def area_mask(spec: LogoSpec, parts: tuple[str, ...] = (), supersample: int | None = None) -> Image.Image:
+    """The mask that a layer with ``parts`` fills: the whole text or shape, or only those parts."""
+    ss = spec.supersample if supersample is None else supersample
+    if not parts:
+        return text_mask(spec, ss)[0]
+    if spec.shape is None:
+        raise RenderError("Only an SVG shape has parts; remove the layer's parts to use text")
+    return _shape_mask(spec, ss, tuple(parts))[0]
 
 
 def _layout(spec: LogoSpec, ss: int):
@@ -127,14 +142,14 @@ def letter_positions(spec: LogoSpec, ss: int) -> Iterator[tuple[str, float, floa
             yield cluster, x, oy + row * line_height
 
 
-def letter_masks(spec: LogoSpec, supersample: int | None = None) -> list[LetterMask]:
+def letter_masks(spec: LogoSpec, supersample: int | None = None, parts: tuple[str, ...] = ()) -> list[LetterMask]:
     """One cropped mask per visible character, placed as in ``text_mask``.
 
-    For an SVG shape, one mask per separate piece of the shape.
+    For an SVG shape, one mask per separate piece of the shape (or of ``parts``).
     """
     ss = spec.supersample if supersample is None else supersample
-    if spec.shape is not None:
-        return [LetterMask(mask, offset) for mask, offset in pieces(text_mask(spec, ss)[0])]
+    if spec.shape is not None or parts:
+        return [LetterMask(mask, offset) for mask, offset in pieces(area_mask(spec, parts, ss))]
     font, _, canvas, _ = _layout(spec, ss)
     masks: list[LetterMask] = []
     for cluster, x, y in letter_positions(spec, ss):
@@ -146,12 +161,12 @@ def letter_masks(spec: LogoSpec, supersample: int | None = None) -> list[LetterM
     return masks
 
 
-def fade_box(spec: LogoSpec, span: str) -> tuple[int, int, int, int] | None:
-    """The box that a gradient fades across, in output pixels: the text's, or the widest letter's."""
+def fade_box(spec: LogoSpec, span: str, parts: tuple[str, ...] = ()) -> tuple[int, int, int, int] | None:
+    """The box that a gradient fades across, in output pixels: the text's (or the parts'), or the widest letter's."""
     if span == "letter":
-        boxes = [(x, y, x + m.width, y + m.height) for m, (x, y) in letter_masks(spec, 1)]
+        boxes = [(x, y, x + m.width, y + m.height) for m, (x, y) in letter_masks(spec, 1, parts)]
         return max(boxes, key=lambda b: b[2] - b[0], default=None)
-    return text_mask(spec, 1)[0].getbbox()
+    return area_mask(spec, parts, 1).getbbox()
 
 
 class ResolvedLayer(NamedTuple):
@@ -162,6 +177,7 @@ class ResolvedLayer(NamedTuple):
     params: Any  # in output pixels
     colors: PaintColors
     to_color: RGB | None
+    fill: RGB | None  # fills the layer's area under its pattern
 
 
 def resolve_layers(spec: LogoSpec) -> list[ResolvedLayer]:
@@ -181,11 +197,14 @@ def resolve_layers(spec: LogoSpec) -> list[ResolvedLayer]:
         to_color = None
         if layer.gradient is not None and layer.gradient.to_role is not None:
             to_color = spec.palette.get(layer.gradient.to_role)
+        fill = spec.palette.get(layer.fill_role) if layer.fill_role is not None else None
+        if layer.parts and spec.shape is None:
+            raise RenderError("Only an SVG shape has parts; remove the layer's parts to use text")
         if layer.visible:
             if spec.font is not None:
                 inherit = {f.name: spec.font for f in font_fields(paint_set) if not getattr(params, f.name)}
                 params = dataclasses.replace(params, **inherit)
-            resolved_layers.append(ResolvedLayer(layer, paint_set, params, layer_colors, to_color))
+            resolved_layers.append(ResolvedLayer(layer, paint_set, params, layer_colors, to_color, fill))
     return resolved_layers
 
 
@@ -215,6 +234,26 @@ def layer_fade(resolved: ResolvedLayer, scaled: Any, mask: Image.Image, letters:
     return LayerFade(field, {"vary": field.vary(paint_set, scaled, ramps)}, opacity_to)
 
 
+class Areas:
+    """The mask and letters of each set of parts that layers fill, made when first asked for."""
+
+    def __init__(self, spec: LogoSpec, ss: int, mask: Image.Image) -> None:
+        self.spec, self.ss = spec, ss
+        self._masks: dict[tuple[str, ...], Image.Image] = {(): mask}
+        self._letters: dict[tuple[str, ...], Letters] = {}
+
+    def mask(self, parts: tuple[str, ...]) -> Image.Image:
+        if parts not in self._masks:
+            self._masks[parts] = area_mask(self.spec, parts, self.ss)
+        return self._masks[parts]
+
+    def letters(self, parts: tuple[str, ...]) -> Letters:
+        """A function that gives the letters, computed only if a paint set asks."""
+        if parts not in self._letters:
+            self._letters[parts] = cache(lambda: letter_masks(self.spec, self.ss, parts))
+        return self._letters[parts]
+
+
 def render_logo(spec: LogoSpec) -> Image.Image:
     """Render a logo. Returns ``RGBA`` if ``spec.transparent`` else ``RGB``."""
     resolved_layers = resolve_layers(spec)
@@ -223,7 +262,7 @@ def render_logo(spec: LogoSpec) -> Image.Image:
     ss = spec.supersample
     mask, out_size = text_mask(spec, ss)
     canvas = mask.size
-    letters = cache(lambda: letter_masks(spec, ss))  # only computed if a paint set asks
+    areas = Areas(spec, ss, mask)
 
     bg_alpha = 0 if spec.transparent else 255
     image = Image.new("RGBA", canvas, (*base_colors.background, bg_alpha))
@@ -234,16 +273,22 @@ def render_logo(spec: LogoSpec) -> Image.Image:
         image.alpha_composite(base)
 
     for resolved in resolved_layers:
-        layer, paint_set, params, layer_colors, to_color = resolved
+        layer, paint_set, params, layer_colors, to_color, fill = resolved
         scaled = scale_params(paint_set, params, ss)
-        field, extra, opacity_to = layer_fade(resolved, scaled, mask, letters, ss)
-        painted = paint_set.paint(canvas, mask, layer_colors, scaled, letters, **extra)
+        area, letters = areas.mask(layer.parts), areas.letters(layer.parts)
+        field, extra, opacity_to = layer_fade(resolved, scaled, area, letters, ss)
+        painted = paint_set.paint(canvas, area, layer_colors, scaled, letters, **extra)
         if to_color is not None:
             blend = field.colors(canvas, layer_colors.paint, to_color)
             blend.putalpha(painted.getchannel("A"))
             painted = blend
         if paint_set.needs_clip(params):
-            painted.putalpha(ImageChops.multiply(painted.getchannel("A"), mask))
+            painted.putalpha(ImageChops.multiply(painted.getchannel("A"), area))
+        if fill is not None:
+            under = Image.new("RGBA", canvas, (*fill, 255))
+            under.putalpha(area)
+            under.alpha_composite(painted)
+            painted = under
         if opacity_to is not None:
             fade = field.alpha(canvas, layer.opacity, opacity_to)
             painted.putalpha(ImageChops.multiply(painted.getchannel("A"), fade))

@@ -48,6 +48,11 @@ To draw an SVG file instead of text, use `--shape icon.svg` (or **SVG Shape…**
 app). Its colors are not used; the patterns fill everything that is not transparent, and
 `--size` is its height.
 
+A layer can fill only some parts of the SVG: its top-level elements, or its Inkscape
+layers. `uv run textlogoroator parts icon.svg` lists them; then, for example,
+`--layer "lines:parts=1+2,fill=surface" --layer "dots:parts=3"`. `fill=` gives a layer a
+color under its pattern; it also works with text.
+
 To save an SVG instead, end the name in `.svg`. The letters become shapes, so the
 SVG looks right on computers that do not have the font. To fill or clip to an SVG
 shape in an SVG file, the shape must not contain text or images; convert text to
@@ -81,6 +86,7 @@ Other commands:
 ```bash
 uv run textlogoroator fonts            # installed fonts, for --font "Family:Style"
 uv run textlogoroator paints           # patterns and their options
+uv run textlogoroator parts icon.svg   # the parts of an SVG, for parts=
 uv run textlogoroator render --help    # all options
 ```
 

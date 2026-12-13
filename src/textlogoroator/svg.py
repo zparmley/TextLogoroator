@@ -7,6 +7,9 @@ places, and divided by ``supersample`` when it is written.
 An SVG shape is saved as the outlines that ``shapes.shape_outlines`` reads. A color
 or opacity fade that restarts on each letter is drawn once for each letter,
 clipped to the part of the canvas that follows that letter's fade.
+
+A layer that fills some parts of an SVG shape uses those parts' outlines, letters
+and clip path; each set of parts is defined once.
 """
 
 from __future__ import annotations
@@ -22,10 +25,10 @@ from textlogoroator.outlines import centered_text_path, text_path
 from textlogoroator.paints import PaintError, scale_params
 from textlogoroator.paints._shapes import Circle, Glyph, Polygon, Shape, Stripe
 from textlogoroator.render import (
+    Areas,
     RenderError,
     ResolvedLayer,
     layer_fade,
-    letter_masks,
     letter_positions,
     resolve_layers,
     shape_layout,
@@ -57,9 +60,10 @@ class _Writer:
         self.ss = spec.supersample
         self.layers = resolve_layers(spec)
         self.mask, self.out_size = text_mask(spec, self.ss)
-        self.letters = cache(lambda: letter_masks(spec, self.ss))
+        self.areas = Areas(spec, self.ss, self.mask)
         self.outlines = cache(self._outlines)
-        self.region_ids: list[str | None] | None = None
+        self.clip_ids: dict[tuple[str, ...], str] = {}
+        self.region_ids: dict[tuple[str, ...], list[str | None]] = {}
         self.defs: list[str] = []
         self.body: list[str] = []
 
@@ -71,15 +75,10 @@ class _Writer:
         colors = resolve_colors(spec.palette, spec.background_role, None, spec.base_role)
         if not spec.transparent:
             self.body.append(f'<rect width="{w}" height="{h}" fill="{_hex(colors.background)}"/>')
-        clipped = any(r.paint_set.needs_clip(r.params) for r in self.layers)
         if colors.base is not None:
             self.body.append(f'<g fill="{_hex(colors.base)}">')
             self.body += self._outline_elements("fill-rule")
             self.body.append("</g>")
-        if clipped:
-            self.defs.append('<clipPath id="letters">')
-            self.defs += self._outline_elements("clip-rule")
-            self.defs.append("</clipPath>")
         for i, resolved in enumerate(self.layers, 1):
             self._layer(i, resolved)
 
@@ -89,19 +88,28 @@ class _Writer:
         defs = ["<defs>", *self.defs, "</defs>"] if self.defs else []
         return "\n".join(['<?xml version="1.0" encoding="UTF-8"?>', head, *defs, *self.body, "</svg>"]) + "\n"
 
-    def _outline_elements(self, rule: str) -> list[str]:
-        """The letters (or the shape) as ``<path>`` elements. ``rule`` is ``fill-rule`` or ``clip-rule``."""
+    def _outline_elements(self, rule: str, parts: tuple[str, ...] = ()) -> list[str]:
+        """The letters (or the shape, or ``parts``) as ``<path>`` elements. ``rule`` is ``fill-rule`` or ``clip-rule``."""
         return [
-            f'<path d="{d}"{place}{f' {rule}="evenodd"' if evenodd else ""}/>' for d, place, evenodd in self.outlines()
+            f'<path d="{d}"{place}{f' {rule}="evenodd"' if evenodd else ""}/>'
+            for d, place, evenodd in self.outlines(parts)
         ]
 
-    def _outlines(self) -> list[tuple[str, str, bool]]:
+    def clip_id(self, parts: tuple[str, ...]) -> str:
+        """Define a clip path of the letters (or ``parts``) once; return its id."""
+        if parts not in self.clip_ids:
+            name = "letters" if not parts else f"parts{len(self.clip_ids) + 1}"
+            self.defs += [f'<clipPath id="{name}">', *self._outline_elements("clip-rule", parts), "</clipPath>"]
+            self.clip_ids[parts] = name
+        return self.clip_ids[parts]
+
+    def _outlines(self, parts: tuple[str, ...]) -> list[tuple[str, str, bool]]:
         """``(path data, transform attribute, even-odd)`` for each letter or piece of the shape."""
         spec, ss = self.spec, self.ss
         if spec.shape is not None:
             shape, (left, top), _ = shape_layout(spec, ss)
             try:
-                outlines = shape_outlines(spec.shape)
+                outlines = shape_outlines(spec.shape, parts)
             except ShapeError as exc:
                 raise RenderError(
                     f"{exc}. Without its outlines, an SVG file cannot fill the shape or clip patterns to it. Save a PNG"
@@ -116,13 +124,14 @@ class _Writer:
             raise RenderError("This font has no letter outlines, so it cannot be saved as SVG")
         return [(d, "", False) for d in paths]
 
-    def regions(self, field: LetterField) -> list[str | None]:
+    def regions(self, field: LetterField, parts: tuple[str, ...]) -> list[str | None]:
         """Define a clip path for the part of the canvas that follows each letter's fade; return their ids.
 
-        The parts are the same for every layer, so they are defined once.
+        They are the same for every layer that fills the same parts, so they are defined once for those.
         """
-        if self.region_ids is not None:
-            return self.region_ids
+        if parts in self.region_ids:
+            return self.region_ids[parts]
+        prefix = "region" if not parts else f"region{len(self.region_ids) + 1}-"
         ids: list[str | None] = []
         n = self.number
         for i, boxes in enumerate(field.regions(self.mask.size), 1):
@@ -130,20 +139,22 @@ class _Writer:
                 ids.append(None)
                 continue
             d = " ".join(f"M{n(l)} {n(t)}H{n(r)}V{n(b)}H{n(l)}Z" for l, t, r, b in boxes)
-            self.defs.append(f'<clipPath id="region{i}"><path d="{d}"/></clipPath>')
-            ids.append(f"region{i}")
-        self.region_ids = ids
+            self.defs.append(f'<clipPath id="{prefix}{i}"><path d="{d}"/></clipPath>')
+            ids.append(f"{prefix}{i}")
+        self.region_ids[parts] = ids
         return ids
 
     def _layer(self, index: int, resolved: ResolvedLayer) -> None:
-        layer, paint_set, params, colors, to_color = resolved
+        layer, paint_set, params, colors, to_color, fill = resolved
+        parts = layer.parts
         scaled = scale_params(paint_set, params, self.ss)
-        field, vary, opacity_to = layer_fade(resolved, scaled, self.mask, self.letters, self.ss)
+        area, letters = self.areas.mask(parts), self.areas.letters(parts)
+        field, vary, opacity_to = layer_fade(resolved, scaled, area, letters, self.ss)
         attributes = [f'id="layer{index}"']
         if to_color is None:
             attributes.append(f'fill="{_hex(colors.paint)}"')
         if paint_set.needs_clip(params):
-            attributes.append('clip-path="url(#letters)"')
+            attributes.append(f'clip-path="url(#{self.clip_id(parts)})"')
         if opacity_to is None and layer.opacity < 100:
             attributes.append(f'opacity="{_plain(layer.opacity / 100)}"')
         if layer.offset_x or layer.offset_y:
@@ -175,13 +186,15 @@ class _Writer:
         per_letter = isinstance(field, LetterField) and (to_color is not None or opacity_to is not None)
         if field is not None and not per_letter:
             attributes += fades(str(index), field)
-        drawn = [self._element(s) for s in paint_set.shapes(self.mask.size, self.mask, scaled, self.letters, **vary)]
+        drawn = [self._element(s) for s in paint_set.shapes(area.size, area, scaled, letters, **vary)]
         elements = [element for element in drawn if element]
+        if fill is not None:  # under the pattern, and faded with it
+            elements = [f'<g fill="{_hex(fill)}">', *self._outline_elements("fill-rule", parts), "</g>", *elements]
         if per_letter:
             # The shapes once, then one copy for each letter, with that letter's fades.
             self.defs += [f'<g id="shapes{index}">', *elements, "</g>"]
             elements = []
-            for i, (part, region) in enumerate(zip(field.fields, self.regions(field)), 1):
+            for i, (part, region) in enumerate(zip(field.fields, self.regions(field, parts)), 1):
                 if region is not None:
                     used = " ".join([f'clip-path="url(#{region})"', *fades(f"{index}-{i}", part)])
                     elements.append(f'<use xlink:href="#shapes{index}" {used}/>')

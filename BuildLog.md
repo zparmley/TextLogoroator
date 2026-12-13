@@ -15,10 +15,10 @@ and multi-layer logos with the `dots`, `crosses`, `hashes`, `stars`, `glyphs`,
 `lines` and `lines-stretch` paint sets
 (lines take `overhang`, `cap` and `clip`; `lines-stretch` takes `span`) and an x/y
 offset and opacity for each layer, using installed system fonts
-(`"Family:Style"`) or font files; no fonts are in the package. An SVG file can replace the text (`--shape`). Logos are saved as PNG or SVG. Recipes (JSON) save and
+(`"Family:Style"`) or font files; no fonts are in the package. An SVG file can replace the text (`--shape`); a layer can fill only some of its parts, and any layer can have its own fill color. Logos are saved as PNG or SVG. Recipes (JSON) save and
 restore a complete logo in the CLI and GUI. Layer gradients (linear or radial, across the text or each letter) fade color,
 opacity, size, rotation, spacing and line width across the text. Repo is green:
-`uv run pytest` passes (540 passed, 0 failed). On macOS the GUI
+`uv run pytest` passes (558 passed, 0 failed). On macOS the GUI
 runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Living Docs
@@ -38,8 +38,9 @@ runs as `TextLogoroator.app`, with its own name and icon.
 
 ### Next Steps
 
-- Decide whether SVG layers or groups should become separate shapes that each logo layer
-  can choose (phase 2).
+- GUI for SVG parts and layer fills (stage 2): a **Parts** choice and a **Fill** color for
+  each layer, and **Layers from SVG**.
+- Try parts with real Inkscape, Illustrator and Figma files.
 - Try **SVG Shape…** and SVG export with real SVG files (Inkscape, Illustrator, Figma),
   also with fills and clipped layers.
 - Try exported SVG files in Illustrator, Figma and Inkscape (also per-letter fades), and
@@ -1523,3 +1524,76 @@ also resolved Q-005.
 - `tests/test_svg.py`, `tests/test_shapes.py` — Tests for the above.
 - `docs/design.md`, `README.md` — SVG output and shapes.
 - `pyproject.toml`, `uv.lock` — `picosvg`.
+
+## 2026-12-13.0 SVG parts as layer areas, and layer fills (stage 1)
+
+Author: zparmley, claude-code/claude-opus-5-5
+Areas: rendering, svg, cli, recipes
+
+### Summary
+
+A paint layer can fill only some parts of an SVG shape, and any layer can have its own
+fill color. This is stage 1: rendering, SVG output, CLI and recipes. Stage 2 is the GUI.
+The human chose: each layer fills its parts' whole outline (overlaps are allowed); a fill
+for each layer; a layer can use several parts; a layer's letters, gradient box and clip
+come from its parts.
+
+### Outcomes
+
+- `textlogoroator parts FILE.svg` lists the parts. `--layer` takes `parts=1+3` and
+  `fill=KEY`. Recipes save `parts` and `fill_role` for each layer.
+- PNG and SVG output support parts and fills, also with clips and per-letter fades.
+- The GUI keeps a layer's parts and fill from a recipe, but has no controls for them yet.
+- The human's two sample files (Affinity exports) render as expected: 5 parts and 3 parts.
+- PNG output did not change (192 renders of text and shapes are byte-identical).
+- Verification: `uv run pytest` passes (558 passed, 0 failed). Repo is green.
+
+### Decisions
+
+- **D-093**: Parts are the top-level elements; a single group that holds everything is
+  opened — This gives Inkscape layers, and the elements of files that wrap everything in
+  one group. Affinity exports have no names, so parts without a usable name use their
+  number. (Rejected: every group at any depth, which gives too many parts)
+- **D-094**: Draw a part by adding `display:none` to the other parts — The canvas and the
+  placement do not change, and `<use>` of hidden elements still works in resvg and
+  picosvg. (Rejected: deleting the other parts, which breaks references)
+- **D-095**: Add `PaintLayer.parts` and `PaintLayer.fill_role` — The fill is drawn under
+  the layer's pattern, after clipping, and moves and fades with the layer; it also works
+  for text. The global letter fill (`base_role`) stays.
+- **D-096**: In `--layer`, part names are joined with `+`; a `+` in a name is written
+  `\+`. Only `--layer` can give parts or a fill, so **Copy CLI Command** uses `--layer`
+  for them.
+- **D-097**: Use `lxml` (a direct dependency now; picosvg already needed it) to read SVG
+  files for parts — It reads files with DTD entities, as older Illustrator files have.
+
+### Findings
+
+- picosvg reads only `xlink:href` on `<use>`, not SVG 2's `href`. `href` is now copied to
+  `xlink:href` before picosvg reads a file.
+- The scratchpad was cleaned between sessions. The PNG baseline script is now
+  `base3.py`, with output from the last commit; it also renders shapes.
+
+### Next Steps
+
+- Stage 2, GUI: a **Parts** choice for each layer (shown only for an SVG shape with
+  parts), a **Fill** color for each layer, and **Layers from SVG** to make one layer for
+  each part.
+- Try parts with real Inkscape, Illustrator and Figma files.
+- Try **SVG Shape…** and SVG export with real SVG files (Inkscape, Illustrator, Figma),
+  also with fills and clipped layers.
+
+### Changelog
+
+- `src/textlogoroator/shapes.py` — `shape_parts`, `Part`; `shape_mask` and
+  `shape_outlines` take `parts`; `href` on `<use>`.
+- `src/textlogoroator/spec.py` — `PaintLayer.parts`, `PaintLayer.fill_role`.
+- `src/textlogoroator/render.py` — `area_mask`, `Areas`; layer fills; `letter_masks`,
+  `fade_box` and `shape_layout` take `parts`.
+- `src/textlogoroator/svg.py` — Clip paths, regions and outlines for each set of parts;
+  layer fills.
+- `src/textlogoroator/cli.py` — `parts` command; `parts=` and `fill=` in `--layer`.
+- `src/textlogoroator/recipes.py` — `parts`, `fill_role`.
+- `src/textlogoroator/ui/main_window.py` — `_LayerState` keeps parts and fill.
+- `tests/test_parts.py`, `tests/fixtures/shapes/layers.svg` — New.
+- `docs/design.md`, `README.md` — Parts and layer fills.
+- `pyproject.toml`, `uv.lock` — `lxml`.

@@ -6,6 +6,10 @@ letter (for ``span`` ``letter``).
 
 For SVG output, ``shape_outlines`` reads the shape as plain filled paths with
 picosvg, which turns strokes, ``<use>``, clip paths and transforms into paths.
+
+A drawing has parts (``shape_parts``): its top-level elements, or the layers of an
+Inkscape file. A paint layer can fill some parts only; the other parts are then hidden
+(``display:none``), so that the drawing keeps its size and references still work.
 """
 
 from __future__ import annotations
@@ -26,21 +30,121 @@ class ShapeError(ValueError):
     """Raised when an SVG file cannot be used as a shape."""
 
 
-def shape_mask(path: Path, height: int) -> Image.Image:
-    """The shape as an ``"L"`` mask, ``height`` pixels high. Cached while the file does not change."""
+_SVG_NS = "{http://www.w3.org/2000/svg}"
+_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+# Elements that are not drawn where they are, so they are never parts.
+_NOT_PARTS = {
+    "defs", "style", "metadata", "title", "desc", "script", "symbol", "clipPath", "mask",
+    "linearGradient", "radialGradient", "pattern", "marker", "filter",
+}
+_LABELS = ("{http://www.inkscape.org/namespaces/inkscape}label", "data-name")
+
+
+class Part(NamedTuple):
+    name: str  # its label or id, else its number from 1
+    kind: str  # for example "path" or "group of 4"
+
+
+def _key(path: Path) -> tuple[Path, int, int]:
     try:
         stat = Path(path).stat()
     except OSError as exc:
         raise ShapeError(f"Cannot read SVG file {path}: {exc.strerror or exc}") from exc
-    return _draw(Path(path), stat.st_mtime_ns, stat.st_size, height).copy()
+    return Path(path), stat.st_mtime_ns, stat.st_size
+
+
+def shape_mask(path: Path, height: int, parts: tuple[str, ...] = ()) -> Image.Image:
+    """The shape as an ``"L"`` mask, ``height`` pixels high. Cached while the file does not change.
+
+    With ``parts``, only those parts are drawn; the mask has the size of the whole drawing.
+    """
+    return _draw(*_key(path), height, tuple(parts)).copy()
+
+
+def shape_parts(path: Path) -> list[Part]:
+    """The parts of the drawing, in drawing order."""
+    return _parts(*_key(path))[1]
 
 
 @lru_cache(maxsize=8)
-def _draw(path: Path, _mtime: int, _size: int, height: int) -> Image.Image:
+def _text(path: Path, _mtime: int, _size: int) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ShapeError(f"Cannot read SVG file {path}: {exc}") from exc
+
+
+def _tree(path: Path, mtime: int, size: int):
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=True, no_network=True, huge_tree=True, remove_comments=True)
+    try:
+        return etree.fromstring(_text(path, mtime, size).encode("utf-8"), parser)
+    except etree.XMLSyntaxError as exc:
+        raise ShapeError(f"{path.name} is not a readable SVG file: {exc}") from exc
+
+
+def _hidden(element) -> bool:
+    style = (element.get("style") or "").replace(" ", "")
+    return element.get("display") == "none" or "display:none" in style
+
+
+def _part_elements(root) -> list:
+    """The elements that are parts. A single group that holds everything is opened."""
+    while True:
+        found = [
+            e
+            for e in root
+            if isinstance(e.tag, str) and e.tag.startswith(_SVG_NS)
+            and e.tag.removeprefix(_SVG_NS) not in _NOT_PARTS and not _hidden(e)
+        ]
+        if len(found) == 1 and found[0].tag == f"{_SVG_NS}g" and len(found[0]):
+            root = found[0]
+            continue
+        return found
+
+
+@lru_cache(maxsize=8)
+def _parts(path: Path, mtime: int, size: int) -> tuple[list[str], list[Part]]:
+    """The ids of the part elements in a parsed copy (by position), and the parts."""
+    elements = _part_elements(_tree(path, mtime, size))
+    names = []
+    for element in elements:
+        label = next((element.get(a) for a in _LABELS if element.get(a)), None)
+        if label is None:  # an id in any namespace, such as Affinity's serif:id
+            label = next((v for k, v in element.attrib.items() if k.rsplit("}", 1)[-1] == "id"), None)
+        names.append(label.strip() if label and label.strip() else None)
+    parts = []
+    for i, (element, name) in enumerate(zip(elements, names), 1):
+        if name is None or names.count(name) > 1 or name.isdigit():
+            name = str(i)
+        tag = element.tag.removeprefix(_SVG_NS)
+        inside = _part_elements(element) if tag == "g" else []
+        parts.append(Part(name, f"group of {len(inside)}" if tag == "g" else tag))
+    return [str(i) for i in range(len(parts))], parts
+
+
+def _part_text(path: Path, mtime: int, size: int, parts: tuple[str, ...]) -> str:
+    """The SVG with only ``parts`` shown; all of it if ``parts`` is empty."""
+    if not parts:
+        return _text(path, mtime, size)
+    from lxml import etree
+
+    known = [p.name for p in _parts(path, mtime, size)[1]]
+    for name in parts:
+        if name not in known:
+            raise ShapeError(f"{path.name} has no part {name!r}; its parts are {', '.join(known)}")
+    root = _tree(path, mtime, size)
+    for element, name in zip(_part_elements(root), known):
+        if name not in parts:
+            style = (element.get("style") or "").strip().rstrip(";")
+            element.set("style", f"{style};display:none" if style else "display:none")
+    return etree.tostring(root, encoding="unicode")
+
+
+@lru_cache(maxsize=16)
+def _draw(path: Path, mtime: int, size: int, height: int, parts: tuple[str, ...]) -> Image.Image:
+    text = _part_text(path, mtime, size, parts)
     try:
         # resvg-py's default of 0 dpi makes sizes in mm, cm, in or pt invalid.
         png = resvg_py.svg_to_bytes(svg_string=text, height=height, dpi=96.0, resources_dir=str(path.parent))
@@ -48,7 +152,8 @@ def _draw(path: Path, _mtime: int, _size: int, height: int) -> Image.Image:
         raise ShapeError(f"{path.name} is not a readable SVG file: {exc}") from exc
     mask = Image.open(io.BytesIO(bytes(png))).convert("RGBA").getchannel("A")
     if mask.getbbox() is None:
-        raise ShapeError(f"{path.name} has nothing to draw")
+        which = f"Part {', '.join(parts)} of {path.name}" if parts else path.name
+        raise ShapeError(f"{which} has nothing to draw")
     return mask
 
 
@@ -76,16 +181,9 @@ class Outlines(NamedTuple):
         return k, k, (width - w * k) * ax - x * k, (height - h * k) * ay - y * k
 
 
-def shape_outlines(path: Path) -> Outlines:
-    """The shape as filled paths, for SVG output. Cached while the file does not change."""
-    try:
-        stat = Path(path).stat()
-    except OSError as exc:
-        raise ShapeError(f"Cannot read SVG file {path}: {exc.strerror or exc}") from exc
-    return _outlines(Path(path), stat.st_mtime_ns, stat.st_size)
-
-
-_SVG_NS = "{http://www.w3.org/2000/svg}"
+def shape_outlines(path: Path, parts: tuple[str, ...] = ()) -> Outlines:
+    """The shape (or only ``parts``) as filled paths, for SVG output. Cached while the file does not change."""
+    return _outlines(*_key(path), tuple(parts))
 _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _SELECTOR = re.compile(r"([.#]?)([\w-]+)")
 
@@ -156,17 +254,21 @@ def _plain_lengths(root) -> None:
                     value = _plain_length(value)
                 declarations.append(f"{name.strip()}:{value.strip()}" if value else declaration)
             element.set("style", ";".join(declarations))
+    for use in root.iter(f"{_SVG_NS}use"):  # picosvg reads only xlink:href, not SVG 2's href
+        if use.get("href") and not use.get(_XLINK_HREF):
+            use.set(_XLINK_HREF, use.attrib.pop("href"))
     if root.get("viewBox"):  # the size then only sets the aspect ratio, which the placement handles
         for name in ("width", "height"):
             root.attrib.pop(name, None)
 
 
-@lru_cache(maxsize=8)
-def _outlines(path: Path, _mtime: int, _size: int) -> Outlines:
-    from picosvg.svg import SVG  # loads lxml and skia-pathops; only SVG output needs them
+@lru_cache(maxsize=16)
+def _outlines(path: Path, mtime: int, size: int, parts: tuple[str, ...]) -> Outlines:
+    from picosvg.svg import SVG  # loads skia-pathops; only SVG output needs it
 
+    text = _part_text(path, mtime, size, parts)
     try:
-        svg = SVG.parse(str(path))
+        svg = SVG.fromstring(text)
     except Exception as exc:  # lxml and picosvg raise many kinds of errors
         raise ShapeError(f"{path.name} is not a readable SVG file: {exc}") from exc
     try:
@@ -186,7 +288,8 @@ def _outlines(path: Path, _mtime: int, _size: int) -> Outlines:
         raise ShapeError(f"Cannot read outlines from {path.name}, because it has no size")
     paths = [Outline(shape.d, shape.fill_rule == "evenodd") for shape in pico.shapes() if shape.d]
     if not paths:
-        raise ShapeError(f"{path.name} has no outlines to draw")
+        which = f"Part {', '.join(parts)} of {path.name}" if parts else path.name
+        raise ShapeError(f"{which} has no outlines to draw")
     aspect = pico.svg_root.get("preserveAspectRatio", "")
     return Outlines(paths, (view_box.x, view_box.y, view_box.w, view_box.h), aspect)
 

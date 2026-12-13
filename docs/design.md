@@ -41,7 +41,9 @@ theme JSON ──► Palette ──► resolve roles ──► background / base
    theme color role, a `visible` flag, an `offset_x`/`offset_y` in output
    pixels (positive: right, down) that moves the whole painted layer after
    clipping (for example, for a drop shadow), and an `opacity` (0 to 100
-   percent). For each visible layer, the paint
+   percent). A layer can also have `parts` (see [SVG Shapes](#svg-shapes)) and a
+   `fill_role`: a color that fills the layer's letters (or parts) under its pattern,
+   and moves and fades with it. For each visible layer, the paint
    set draws a full-canvas pattern and the renderer clips it to the mask
    (multiplies the pattern alpha by the mask), unless the paint set's own
    placement already respects the mask (see `dots` `placement=center`).
@@ -75,7 +77,18 @@ different output for the same settings.
 - The drawn shape is cached while the file's time and size do not change.
 - resvg-py is called with 96 dpi. With its default of 0, a size in `mm`, `cm`, `in` or `pt`
   (as Inkscape writes) is not valid.
-- SVG layers and groups are not used yet; the whole drawing is one shape.
+- **Parts** (`shapes.shape_parts`): the drawing's top-level elements, in drawing order.
+  If one group holds everything (as in many exports), its elements are the parts, and so
+  on. Inkscape layers are top-level groups, so each shown layer is a part. Hidden
+  elements, `<defs>`, `<style>`, `<metadata>` and other elements that are not drawn
+  where they are, are not parts. A part's name is its `inkscape:label`, `data-name`, an
+  `id` in any namespace (Affinity writes `serif:id`), or `id`; if it has none, or the name
+  is a number or is used twice, its number from 1.
+- A layer with `parts` fills only those parts: its mask, its clip, its letters (the
+  separate pieces in those parts), its gradient box and its fill are those of the parts.
+  The parts' mask is drawn with the other parts hidden (`display:none` is added to their
+  style), so the canvas does not change and `<use>` of hidden elements still works.
+  Parts can overlap; each layer fills its parts' whole outline.
 - For SVG output, `shapes.shape_outlines` reads the shape as filled paths with picosvg,
   which turns strokes, `<use>`, clip paths and transforms into paths. Before that, rules
   in a `<style>` with simple selectors (`.class`, `#id`, `tag`) are copied to each
@@ -361,6 +374,7 @@ design follows ImageThemeExtractor's `core/recipes.py`. The usual file name is
 - **Gradients**: a layer can have `"gradient": {"shape": "linear", "span": "text", "angle": 0, "start": 0, "end": 100,
   "mid": 50, "to": {"opacity": 20}}`. `to` holds the To value of each setting.
   `"to_role"` is the theme key of the To color.
+- **Parts and fill**: a layer can have `"parts": ["Front", "3"]` and `"fill_role": "surface"`.
 - **Layers** are in bottom-to-top order and include hidden layers. A `glyphs`
   font file is saved as the param `font_file`, with a relative path.
 - **Validation**: Unknown top-level keys are ignored. Unknown paint params,
@@ -376,6 +390,7 @@ textlogoroator render --recipe FILE [options]
 textlogoroator gui [--theme FILE] [--recipe FILE]
 textlogoroator fonts [FILTER] [--families] [--paths]   # list system fonts
 textlogoroator paints       # list paint sets and their params
+textlogoroator parts FILE.svg   # list the parts of an SVG, for a layer's parts=
 ```
 
 `render` options:
@@ -397,6 +412,9 @@ textlogoroator paints       # list paint sets and their params
   `offset_x=` and `offset_y=`.
 - `--opacity N`: Paint layer opacity, 0 to 100 percent. In `--layer`, use
   `opacity=`.
+- In `--layer` only: `fill=KEY` fills the layer's letters under its pattern;
+  `parts=NAME+NAME` fills only those parts of the SVG shape (write a `+` in a name as
+  `\+`).
 - **Gradients**: in `--layer`, `FROM..TO` makes a setting fade across the text,
   for example `radius=6..1`, `opacity=100..20` or
   `role=accent..text`. `gradient-shape`
@@ -495,7 +513,7 @@ src/textlogoroator/
   cli.py             argparse subcommands
   spec.py            LogoSpec, PaintLayer
   render.py          render_logo, text mask, compositing
-  shapes.py          SVG shapes: shape_mask, pieces, shape_outlines
+  shapes.py          SVG shapes: shape_mask, shape_parts, pieces, shape_outlines
   svg.py             render_svg
   outlines.py        letter outlines (fontTools)
   export.py          save_logo (PNG or SVG)
@@ -541,6 +559,8 @@ Run the tests with `uv run pytest`. Cover these areas:
   tolerance at anti-aliased edges). `lines-stretch`, `overhang` and `cap`
   paint outside the mask by design; they are tested on simple box masks for
   exact segment ends.
+- Parts (`tests/test_parts.py`, `tests/fixtures/shapes/layers.svg` with Inkscape
+  layers): names, masks, outlines, letters, fills, CLI, recipes, SVG output.
 - SVG: rendered with `resvg-py` and compared with the PNG. Shape outlines are drawn on
   top of the drawn shape and compared, also with `<style>` rules, units and each
   `preserveAspectRatio`.

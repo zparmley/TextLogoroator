@@ -1,4 +1,4 @@
-"""Command-line interface: ``textlogoroator render|fonts|paints|gui``."""
+"""Command-line interface: ``textlogoroator render|fonts|paints|parts|gui``."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from textlogoroator.gradient import CHOICES, SETTINGS, Gradient, gradient_limits
 from textlogoroator.paints import PAINT_SETS, PaintError, get_paint_set, param_fields, validate_params
 from textlogoroator.recipes import Recipe, RecipeError, load_recipe, save_recipe
 from textlogoroator.render import RenderError
+from textlogoroator.shapes import ShapeError, shape_parts
 from textlogoroator.spec import (
     DEFAULT_PADDING,
     DEFAULT_PAINT,
@@ -95,7 +96,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="SPEC",
         help="Paint layer 'PAINT[:key=value,...]' (bottom-to-top, repeatable; overrides --paint). "
-        "A value FROM..TO, such as opacity=100..20, makes a gradient",
+        "A value FROM..TO, such as opacity=100..20, makes a gradient. fill=KEY fills the layer's letters "
+        "under its pattern; parts=1+3 fills only those parts of an SVG shape (see 'parts')",
     )
     render.add_argument("--supersample", type=int, help=f"Drawing scale for anti-aliasing (default: {DEFAULT_SUPERSAMPLE})")
     _add_paint_params(render)
@@ -105,6 +107,8 @@ def build_parser() -> argparse.ArgumentParser:
     fonts.add_argument("--families", action="store_true", help="List family names only")
     fonts.add_argument("--paths", action="store_true", help="Also print each font file path")
     sub.add_parser("paints", help="List paint sets and their parameters")
+    parts = sub.add_parser("parts", help="List the parts of an SVG file, for a layer's parts=")
+    parts.add_argument("shape", metavar="FILE.svg", type=Path)
     gui = sub.add_parser("gui", help="Open the TextLogoroator window")
     gui.add_argument("--theme", type=Path, help="Theme file to open (default: the bundled sample theme)")
     gui.add_argument("--recipe", type=Path, help="Recipe file to open")
@@ -124,11 +128,12 @@ def _parse_bool(raw: str, label: str) -> bool:
     raise PaintError(f"{label}: expected true/false, got {raw!r}")
 
 
-def _split_layer_options(text: str) -> list[str]:
-    """Split on commas. A backslash escapes a comma or a backslash."""
+def _split_layer_options(text: str, separator: str = ",") -> list[str]:
+    """Split on ``separator``. A backslash escapes it or a backslash."""
     items = [""]
-    for escaped, comma, other in re.findall(r"\\([\\,])|(,)|(.)", text, re.DOTALL):
-        if comma:
+    pattern = rf"\\([\\{re.escape(separator)}])|({re.escape(separator)})|(.)"
+    for escaped, split, other in re.findall(pattern, text, re.DOTALL):
+        if split:
             items.append("")
         else:
             items[-1] += escaped or other
@@ -145,6 +150,8 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     paint_set = get_paint_set(paint_name.strip())
     fields_by_name = {f.name: f for f in param_fields(paint_set)}
     role: str | None = None
+    fill_role: str | None = None
+    parts: tuple[str, ...] = ()
     numbers: dict[str, float] = {}
     gradient: dict[str, Any] = {}
     ramps: dict[str, float] = {}
@@ -168,6 +175,16 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
                     raise PaintError(f"role: expected FROM..TO, got {val!r}")
                 role = start.strip()
                 to_role = end.strip() or None
+                continue
+            if key == "fill":
+                if not val:
+                    raise PaintError("Layer option 'fill' must not be empty")
+                fill_role = val
+                continue
+            if key == "parts":
+                parts = tuple(p.strip() for p in _split_layer_options(raw_val.strip(), "+"))
+                if not all(parts):
+                    raise PaintError(f"parts: expected part names joined with +, got {val!r}")
                 continue
             if key.startswith("gradient_") and key.removeprefix("gradient_") in CHOICES:
                 gradient[key.removeprefix("gradient_")] = val
@@ -221,7 +238,15 @@ def parse_layer_spec(spec_text: str) -> PaintLayer:
     layer_gradient = Gradient(**gradient, to=ramps, to_role=to_role) if has_gradient else None
     if layer_gradient is not None:
         validate_gradient(paint_set, layer_gradient)
-    return PaintLayer(paint=paint_set.name, params=params, role=role, gradient=layer_gradient, **numbers)
+    return PaintLayer(
+        paint=paint_set.name,
+        params=params,
+        role=role,
+        gradient=layer_gradient,
+        parts=parts,
+        fill_role=fill_role,
+        **numbers,
+    )
 
 
 def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str | None = None) -> str:
@@ -233,6 +258,11 @@ def format_layer_spec(layer: PaintLayer, palette: Palette, background_role: str 
         parts.append(f"role={_escape_layer_value(f'{layer.role or default_paint}..{layer.gradient.to_role}')}")
     elif layer.role is not None and layer.role != default_paint:
         parts.append(f"role={_escape_layer_value(layer.role)}")
+    if layer.fill_role is not None:
+        parts.append(f"fill={_escape_layer_value(layer.fill_role)}")
+    if layer.parts:
+        names = "+".join(name.replace("\\", "\\\\").replace("+", "\\+") for name in layer.parts)
+        parts.append(f"parts={_escape_layer_value(names)}")
     to = layer.gradient.to if layer.gradient is not None else {}
     for name, default in _LAYER_NUMBERS.items():
         value = getattr(layer, name)
@@ -288,9 +318,12 @@ def render_argv(
         argv.append("--transparent")
 
     visible_layers = tuple(layer for layer in spec.effective_layers() if layer.visible)
-    # Only --layer can express a gradient.
-    has_gradient = any(layer.gradient is not None and layer.gradient.active for layer in visible_layers)
-    if len(visible_layers) == 1 and not has_gradient:
+    # Only --layer can express a gradient, a layer fill or parts.
+    layer_only = any(
+        (layer.gradient is not None and layer.gradient.active) or layer.fill_role is not None or layer.parts
+        for layer in visible_layers
+    )
+    if len(visible_layers) == 1 and not layer_only:
         layer = visible_layers[0]
         _, default_paint = default_role_keys(spec.palette, spec.background_role)
         if layer.role is not None and layer.role != default_paint:
@@ -478,6 +511,16 @@ def _cmd_paints() -> int:
     return 0
 
 
+def _cmd_parts(args: argparse.Namespace) -> int:
+    try:
+        parts = shape_parts(args.shape)
+    except ShapeError as exc:
+        raise RenderError(str(exc)) from exc
+    for part in parts:
+        print(f"{part.name}\t{part.kind}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -488,6 +531,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_fonts(args)
         if args.command == "paints":
             return _cmd_paints()
+        if args.command == "parts":
+            return _cmd_parts(args)
         if args.command == "gui":
             from textlogoroator.ui import main as gui_main
 

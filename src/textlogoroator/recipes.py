@@ -143,6 +143,10 @@ def _layer_to_dict(layer: PaintLayer, base_dir: Path) -> dict[str, Any]:
     data["offset_x"] = layer.offset_x
     data["offset_y"] = layer.offset_y
     data["opacity"] = layer.opacity
+    if layer.fill_role is not None:
+        data["fill_role"] = layer.fill_role
+    if layer.parts:
+        data["parts"] = list(layer.parts)
     if layer.gradient is not None:
         data["gradient"] = {name: getattr(layer.gradient, name) for name in SETTINGS} | {
             **{name: getattr(layer.gradient, name) for name in CHOICES},
@@ -266,6 +270,7 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
             validate_gradient(paint_set, gradient)
     except PaintError as exc:
         raise RecipeError(f"Recipe {label!r}: {exc}") from exc
+    parts = tuple(_typed(p, str, f"{prefix}parts[{i}]") for i, p in enumerate(_get(data, "parts", list, [], prefix)))
     opacity = _get(data, "opacity", float, 100.0, prefix)
     if not 0 <= opacity <= 100:
         raise RecipeError(f"Recipe {prefix + 'opacity'!r} must be from 0 to 100, got {opacity:g}")
@@ -278,6 +283,8 @@ def _layer_from_dict(raw: Any, label: str, base_dir: Path) -> PaintLayer:
         offset_y=_get(data, "offset_y", float, 0.0, prefix),
         opacity=opacity,
         gradient=gradient,
+        parts=parts,
+        fill_role=_get(data, "fill_role", str, prefix=prefix),
     )
 
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Inkscape layers: two shown, one hidden. The front layer has two pieces. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+     xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="200mm" height="100mm" viewBox="0 0 200 100">
+  <sodipodi:namedview id="namedview1"/>
+  <defs><path id="dot" d="M0 0h10v10h-10z"/></defs>
+  <g inkscape:groupmode="layer" inkscape:label="Back" id="layer1" style="display:inline">
+    <rect x="0" y="0" width="120" height="100" fill="#888"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Front" id="layer2" style="display:inline">
+    <circle cx="150" cy="30" r="25" fill="#c03"/>
+    <use href="#dot" x="170" y="80"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="Hidden" id="layer3" style="display:none">
+    <rect x="0" y="0" width="200" height="100"/>
+  </g>
+</svg>

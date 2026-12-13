@@ -11,6 +11,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fonttools>=4.69.1",
+    "lxml>=6.2.1",
     "picosvg>=0.23.0",
     "pillow>=13.0.0",
     "pyside6-essentials>=6.7",

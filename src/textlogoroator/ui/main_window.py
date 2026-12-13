@@ -171,6 +171,9 @@ class _LayerState:
     offset_y: float = 0.0
     opacity: float = 100.0
     gradient: Gradient | None = None
+    # Kept from recipes; the GUI has no controls for these yet.
+    parts: tuple[str, ...] = ()
+    fill_role: str | None = None
     params_by_paint: dict[str, Any] = field(
         default_factory=lambda: {name: ps.Params() for name, ps in PAINT_SETS.items()}
     )
@@ -185,6 +188,8 @@ class _LayerState:
             offset_y=layer.offset_y,
             opacity=layer.opacity,
             gradient=layer.gradient,
+            parts=layer.parts,
+            fill_role=layer.fill_role,
         )
         if layer.params is not None:
             state.params_by_paint[layer.paint] = layer.params
@@ -209,6 +214,8 @@ class _LayerState:
             offset_y=self.offset_y,
             opacity=self.opacity,
             gradient=self.supported_gradient(),
+            parts=self.parts,
+            fill_role=self.fill_role,
         )
 
     def clone(self) -> _LayerState:
@@ -220,6 +227,8 @@ class _LayerState:
             offset_y=self.offset_y,
             opacity=self.opacity,
             gradient=self.gradient,
+            parts=self.parts,
+            fill_role=self.fill_role,
             params_by_paint=dict(self.params_by_paint),
         )
 
@@ -261,7 +270,8 @@ class MainWindow(QMainWindow):
         self._palette: Palette | None = None
         self._shape: Path | None = None  # an SVG drawn instead of the text
         self._preview_spec: LogoSpec | None = None  # the logo shown in the preview
-        self._fade_boxes: dict[str, tuple[int, int, int, int] | None] = {}  # its gradient boxes, by span
+        # Its gradient boxes, by span and parts.
+        self._fade_boxes: dict[tuple[str, tuple[str, ...]], tuple[int, int, int, int] | None] = {}
         self._theme_file_missing = False  # showing colors saved in a recipe
         self._last_export: Path | None = None
         self._recipe_path: Path | None = None
@@ -1047,9 +1057,10 @@ class MainWindow(QMainWindow):
         box = None
         if gradient is not None and self._preview_spec is not None:
             # Measured in the logo that is on the screen, which can be older than the controls.
-            if gradient.span not in self._fade_boxes:
-                self._fade_boxes[gradient.span] = fade_box(self._preview_spec, gradient.span)
-            box = self._fade_boxes[gradient.span]
+            key = (gradient.span, layer.parts)
+            if key not in self._fade_boxes:
+                self._fade_boxes[key] = fade_box(self._preview_spec, gradient.span, layer.parts)
+            box = self._fade_boxes[key]
         offset = (layer.offset_x, layer.offset_y)
         self.preview.set_handles(GradientHandles(gradient, box, offset) if box is not None else None)
 
